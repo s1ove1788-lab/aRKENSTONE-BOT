@@ -443,21 +443,31 @@ def _parse_ship_line(line: str) -> dict:
     after = s[m.end() + lm.end():] if lm else s[m.end():]
     rest = s[:m.start()] + " " + after
     color = None
-    for w in re.findall(r"[а-я]+", rest):
-        if w.startswith("ч"):
-            color = "04"
-            break
-        if w.startswith("б"):
-            color = "06"
-            break
-    if color is None:
-        mc = re.search(r"(?<!\d)0([46])(?!\d)", rest)
-        if mc:
-            color = "0" + mc.group(1)
-            rest = rest[:mc.start()] + " " + rest[mc.end():]
+    mc = re.search(r"(?<!\d)0([46])(?!\d)", rest)
+    if mc:
+        color = "0" + mc.group(1)
+        rest = rest[:mc.start()] + " " + rest[mc.end():]
+    elif re.search(r"(?<![а-яa-z])black(?![а-яa-z])", rest):
+        color = "04"
+        rest = re.sub(r"(?<![а-яa-z])black(?![а-яa-z])", " ", rest)
+    elif re.search(r"(?<![а-яa-z])white(?![а-яa-z])", rest):
+        color = "06"
+        rest = re.sub(r"(?<![а-яa-z])white(?![а-яa-z])", " ", rest)
+    else:
+        for w in re.findall(r"[а-я]+", rest):
+            if w in ("ч", "чр") or w.startswith("черн"):
+                color = "04"
+                rest = re.sub(r"(?<![а-я])" + re.escape(w) + r"(?![а-я])", " ", rest, count=1)
+                break
+            if w == "б" or w.startswith("бел"):
+                color = "06"
+                rest = re.sub(r"(?<![а-я])" + re.escape(w) + r"(?![а-я])", " ", rest, count=1)
+                break
     if color is None:
         return {"line": line, "error": "не понял цвет (ч — чёрная, б — белая)"}
     nums = re.findall(r"\d+", rest)
+    if len(nums) > 1:
+        return {"line": line, "error": "несколько чисел — не понял количество"}
     qty = int(nums[0]) if nums else 1
     if not 1 <= qty <= 999:
         return {"line": line, "error": "странное количество"}
