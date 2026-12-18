@@ -284,26 +284,67 @@ def _tab(title: str, headers: list):
     return ws
 
 
+def _pg_on() -> bool:
+    try:
+        import db
+        return db.enabled()
+    except Exception:
+        return False
+
+
+def _mirror_async(fn, label: str) -> None:
+    """Дублирует запись в Google Таблицу в фоне как зеркало (не блокирует бота)."""
+    def _run():
+        try:
+            fn()
+        except Exception:
+            log.exception("Зеркало Google Таблиц (%s): ошибка", label)
+    threading.Thread(target=_run, daemon=True, name="gs-mirror").start()
+
+
 SETTINGS_HEADERS = ["Ключ", "Значение"]
 _settings: dict = {"t": 0.0, "data": {}}
 
 
 def get_setting(key: str, max_age: float = 60.0) -> str:
-    """Значение из листа «Настройки» (там бот хранит, например, код созданной таблицы стоимости доставок)."""
+    """Значение из «Настройки» (PostgreSQL при DATABASE_URL, иначе Google Таблица)."""
     if time.time() - _settings["t"] > max_age:
-        rows = _tab(config.SETTINGS_TAB, SETTINGS_HEADERS).get_all_values()[1:]
-        _settings["data"] = {r[0].strip(): (r[1].strip() if len(r) > 1 else "") for r in rows if r and r[0].strip()}
-        _settings["t"] = time.time()
+        if _pg_on():
+            import db
+            with db.conn() as c:
+                with c.cursor() as cur:
+                    cur.execute("SELECT key, value FROM app_settings")
+                    _settings["data"] = {k: v for k, v in cur.fetchall()}
+            _settings["t"] = time.time()
+        else:
+            rows = _tab(config.SETTINGS_TAB, SETTINGS_HEADERS).get_all_values()[1:]
+            _settings["data"] = {r[0].strip(): (r[1].strip() if len(r) > 1 else "") for r in rows if r and r[0].strip()}
+            _settings["t"] = time.time()
     return _settings["data"].get(key, "")
 
 
 def set_setting(key: str, value: str) -> None:
-    ws = _tab(config.SETTINGS_TAB, SETTINGS_HEADERS)
-    cell = ws.find(key, in_column=1)
-    if cell:
-        ws.update(values=[[value]], range_name=f"B{cell.row}", value_input_option="RAW")
-    else:
-        ws.append_row([key, value], value_input_option="RAW")
+    def _sheet_write():
+        ws = _tab(config.SETTINGS_TAB, SETTINGS_HEADERS)
+        cell = ws.find(key, in_column=1)
+        if cell:
+            ws.update(values=[[value]], range_name=f"B{cell.row}", value_input_option="RAW")
+        else:
+            ws.append_row([key, value], value_input_option="RAW")
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (%s, %s, NOW()) "
+                    "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()",
+                    (key, value),
+                )
+            c.commit()
+        _settings["data"][key] = value
+        _mirror_async(_sheet_write, f"setting:{key}")
+        return
+    _sheet_write()
     _settings["data"][key] = value
 
 
@@ -893,6 +934,18 @@ _LABEL_TO_KEY = {v.lower(): k for k, v in config.ROLE_LABELS.items()}
 
 
 def load_users() -> dict:
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT user_id, name, role FROM bot_users")
+                rows = cur.fetchall()
+        users = {}
+        for uid, name, role_label in rows:
+            role = _LABEL_TO_KEY.get((role_label or "").strip().lower()) or (role_label if role_label in config.ROLE_LABELS else None)
+            if role:
+                users[int(uid)] = {"name": name or "", "role": role}
+        return users
     users = {}
     for v in _tab(config.USERS_TAB, USERS_HEADERS).get_all_values()[1:]:
         if len(v) >= 3 and v[0].strip().isdigit():
@@ -903,26 +956,56 @@ def load_users() -> dict:
 
 
 def save_user(uid: int, name: str, role: str) -> None:
-    ws = _tab(config.USERS_TAB, USERS_HEADERS)
-    values = [config.ROLE_LABELS[role]]
-    row = [str(uid), name, values[0]]
-    ids = ws.col_values(1)
-    if str(uid) in ids:
-        i = ids.index(str(uid)) + 1
-        ws.update(values=[row], range_name=f"A{i}:C{i}", value_input_option="RAW")
-    else:
-        ws.append_row(row, value_input_option="RAW")
+    role_label = config.ROLE_LABELS[role]
+    def _sheet_write():
+        ws = _tab(config.USERS_TAB, USERS_HEADERS)
+        row = [str(uid), name, role_label]
+        ids = ws.col_values(1)
+        if str(uid) in ids:
+            i = ids.index(str(uid)) + 1
+            ws.update(values=[row], range_name=f"A{i}:C{i}", value_input_option="RAW")
+        else:
+            ws.append_row(row, value_input_option="RAW")
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO bot_users (user_id, name, role, updated_at) VALUES (%s, %s, %s, NOW()) "
+                    "ON CONFLICT (user_id) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role, updated_at=NOW()",
+                    (int(uid), name, role_label),
+                )
+            c.commit()
+        _mirror_async(_sheet_write, f"save_user:{uid}")
+        return
+    _sheet_write()
 
 
 def delete_user(uid: int) -> None:
-    ws = _tab(config.USERS_TAB, USERS_HEADERS)
-    ids = ws.col_values(1)
-    if str(uid) in ids:
-        ws.delete_rows(ids.index(str(uid)) + 1)
+    def _sheet_write():
+        ws = _tab(config.USERS_TAB, USERS_HEADERS)
+        ids = ws.col_values(1)
+        if str(uid) in ids:
+            ws.delete_rows(ids.index(str(uid)) + 1)
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM bot_users WHERE user_id = %s", (int(uid),))
+            c.commit()
+        _mirror_async(_sheet_write, f"delete_user:{uid}")
+        return
+    _sheet_write()
 
 
 # ---------------------------------------------------------------- группы
 def load_groups() -> list:
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT chat_id FROM bot_groups WHERE chat_type = 'chat' ORDER BY added_at ASC")
+                return [int(r[0]) for r in cur.fetchall()]
     groups = []
     for v in _tab(config.GROUPS_TAB, GROUPS_HEADERS).get_all_values()[1:]:
         if len(v) >= 2 and v[0] == "chat" and v[1].strip().lstrip("-").isdigit():
@@ -931,15 +1014,41 @@ def load_groups() -> list:
 
 
 def add_group(chat_id: int) -> None:
-    _tab(config.GROUPS_TAB, GROUPS_HEADERS).append_row(["chat", str(chat_id)], value_input_option="RAW")
+    def _sheet_write():
+        ws = _tab(config.GROUPS_TAB, GROUPS_HEADERS)
+        vals = ws.get_all_values()
+        if not any(len(v) >= 2 and v[0] == "chat" and v[1] == str(chat_id) for v in vals[1:]):
+            ws.append_row(["chat", str(chat_id)], value_input_option="RAW")
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO bot_groups (chat_id, chat_type) VALUES (%s, 'chat') ON CONFLICT (chat_id) DO NOTHING",
+                    (int(chat_id),),
+                )
+            c.commit()
+        _mirror_async(_sheet_write, f"add_group:{chat_id}")
+        return
+    _sheet_write()
 
 
 def remove_group(chat_id: int) -> None:
-    ws = _tab(config.GROUPS_TAB, GROUPS_HEADERS)
-    for i, v in enumerate(ws.get_all_values(), start=1):
-        if len(v) >= 2 and v[0] == "chat" and v[1] == str(chat_id):
-            ws.delete_rows(i)
-            return
+    def _sheet_write():
+        ws = _tab(config.GROUPS_TAB, GROUPS_HEADERS)
+        for i, v in enumerate(ws.get_all_values(), start=1):
+            if len(v) >= 2 and v[0] == "chat" and v[1] == str(chat_id):
+                ws.delete_rows(i)
+                return
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM bot_groups WHERE chat_id = %s", (int(chat_id),))
+            c.commit()
+        _mirror_async(_sheet_write, f"remove_group:{chat_id}")
+        return
+    _sheet_write()
 
 
 # --------------------------------------------------------------- остатки
@@ -1417,13 +1526,36 @@ def _returns_ws():
 
 def add_returns(items: list, day) -> None:
     """items: [(тип возврата, размер текстом)]. Каждая кровать — строка со статусом «Забрал курьер»."""
-    if items:
-        d = day.strftime("%d.%m.%Y")
-        _returns_ws().append_rows([[d, kind, size, RET_TAKEN] for kind, size in items], value_input_option="RAW")
+    if not items:
+        return
+    d = day.strftime("%d.%m.%Y")
+    rows = [[d, kind, size, RET_TAKEN] for kind, size in items]
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO returns_log (ret_date, ret_type, size, status) VALUES (%s, %s, %s, %s)",
+                    [(d, kind, size, RET_TAKEN) for kind, size in items],
+                )
+            c.commit()
+        _mirror_async(lambda: _returns_ws().append_rows(rows, value_input_option="RAW"), "add_returns")
+        return
+    _returns_ws().append_rows(rows, value_input_option="RAW")
 
 
 def pending_returns() -> list:
     """Возвраты, которые курьер забрал, но склад ещё не принял: [{'row', 'date', 'type', 'size'}]."""
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, ret_date, ret_type, size FROM returns_log "
+                    "WHERE btrim(size) <> '' AND status IN ('', %s) ORDER BY id ASC",
+                    (RET_TAKEN,),
+                )
+                return [{"row": int(r[0]), "date": r[1], "type": r[2], "size": r[3]} for r in cur.fetchall()]
     res = []
     for i, v in enumerate(_returns_ws().get_all_values()[1:], start=2):
         v = list(v) + [""] * (4 - len(v))
@@ -1434,7 +1566,32 @@ def pending_returns() -> list:
 
 def mark_returns_received(rows: list) -> list:
     """Ставит «Принят на склад» тем из указанных строк, которые всё ещё ждут приёмки. Возвращает принятые."""
-    wanted = set(rows)
+    wanted = {int(x) for x in rows}
+    if _pg_on():
+        import db
+        ok = [r for r in pending_returns() if r["row"] in wanted]
+        if ok:
+            ids = [r["row"] for r in ok]
+            with db.conn() as c:
+                with c.cursor() as cur:
+                    cur.execute("UPDATE returns_log SET status = %s WHERE id = ANY(%s)", (RET_DONE, ids))
+                c.commit()
+
+            def _mirror():
+                ws = _returns_ws()
+                vals = ws.get_all_values()
+                upd = []
+                for item in ok:
+                    for idx, v in enumerate(vals[1:], start=2):
+                        v = list(v) + [""] * (4 - len(v))
+                        if v[0].strip() == item["date"] and v[1].strip() == item["type"] and v[2].strip() == item["size"] and v[3].strip() in ("", RET_TAKEN):
+                            upd.append({"range": f"D{idx}", "values": [[RET_DONE]]})
+                            vals[idx - 1] = [v[0], v[1], v[2], RET_DONE]
+                            break
+                if upd:
+                    ws.batch_update(upd, value_input_option="RAW")
+            _mirror_async(_mirror, "mark_returns_received")
+        return ok
     ok = [r for r in pending_returns() if r["row"] in wanted]
     if ok:
         _returns_ws().batch_update([{"range": f"D{r['row']}", "values": [[RET_DONE]]} for r in ok],
