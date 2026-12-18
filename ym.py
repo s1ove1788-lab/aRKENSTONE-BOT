@@ -338,65 +338,60 @@ def _format_order(
 def _get_orders(
     campaign_id: int,
     status: str = None,
-    page_size: int = 20
+    page_size: int = 50,
+    max_pages: int = 20
 ):
-    """Получает заказы конкретной кампании."""
+    """Получает все заказы конкретной кампании с пагинацией по pageToken."""
 
-    params = {
-        "pageSize": page_size
-    }
+    orders, token, seen_tokens = [], None, set()
+    for _ in range(max_pages):
+        params = {
+            "pageSize": page_size
+        }
+        if status:
+            params["status"] = status
+        if token:
+            params["pageToken"] = token
 
-    if status:
-        params["status"] = status
+        try:
+            response = _get(
+                f"/v2/campaigns/{campaign_id}/orders",
+                params
+            )
+        except requests.RequestException as e:
+            log.exception("Ошибка соединения с Яндекс Маркетом")
+            return (
+                None,
+                f"Ошибка соединения с API: {e}"
+            )
 
-    try:
+        if response.status_code != 200:
+            log.error(
+                "Ошибка получения заказов кампании %s: %s %s",
+                campaign_id,
+                response.status_code,
+                response.text[:500]
+            )
+            return (
+                None,
+                f"Ошибка API: {response.status_code}"
+            )
 
-        response = _get(
-            f"/v2/campaigns/{campaign_id}/orders",
-            params
-        )
+        try:
+            data = response.json()
+        except ValueError:
+            return (
+                None,
+                "Маркет вернул некорректный JSON"
+            )
 
-    except requests.RequestException as e:
+        orders.extend(data.get("orders") or [])
+        token = (data.get("paging") or {}).get("nextPageToken")
+        if not token or token in seen_tokens:
+            break
+        seen_tokens.add(token)
 
-        log.exception(
-            "Ошибка соединения с Яндекс Маркетом"
-        )
-
-        return (
-            None,
-            f"Ошибка соединения с API: {e}"
-        )
-
-    if response.status_code != 200:
-
-        log.error(
-            "Ошибка получения заказов кампании "
-            "%s: %s %s",
-            campaign_id,
-            response.status_code,
-            response.text[:500]
-        )
-
-        return (
-            None,
-            f"Ошибка API: {response.status_code}"
-        )
-
-    try:
-
-        data = response.json()
-
-    except ValueError:
-
-        return (
-            None,
-            "Маркет вернул некорректный JSON"
-        )
-
-    return (
-        data.get("orders") or [],
-        None
-    )
+    return (orders, None)
 
 
 # ============================================================
