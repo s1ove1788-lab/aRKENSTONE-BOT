@@ -23,8 +23,7 @@ log = logging.getLogger("migrate")
 
 
 def _all_worksheets():
-    book = sheets._book() if hasattr(sheets, "_book") else sheets.orders_ws().spreadsheet
-    return book.worksheets()
+    return sheets.orders_ws().spreadsheet.worksheets()
 
 
 def _cell(row: list, idx: int) -> str:
