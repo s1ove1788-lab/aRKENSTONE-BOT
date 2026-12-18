@@ -420,6 +420,43 @@ def courier_city(ctx: Ctx, today, notification=None) -> None:
     ctx.show(text, rows, notification)
 
 
+FAIL_REASONS = {
+    "noans": "📞 Клиент не отвечает",
+    "resch": "🔄 Перенос даты (согласовано)",
+    "size": "🚪 Не проходит по габаритам",
+    "refus": "❌ Отказ клиента",
+    "other": "✏️ Другое",
+}
+
+
+def _fail_reason_rows(kind: str, ident: str) -> list:
+    return [[cb(label, f"c:fr:{code}:{kind}:{ident}")] for code, label in FAIL_REASONS.items()] + [
+        [cb("⬅️ Назад", f"c:{kind}:{ident}")]
+    ]
+
+
+def _notify_fail(orders: list, reason_text: str, comment: str, courier_name: str) -> None:
+    lines = ["⚠️ Заказ не доставлен", f"👷 Курьер: {courier_name}", f"❌ Причина: {reason_text}"]
+    if comment:
+        lines.append(f"💬 Комментарий: {comment}")
+    if orders:
+        lines.append("")
+        lines.extend(format_order(o) for o in orders)
+    lines.append("\nЗаказ оставлен в списке — нужен звонок/решение менеджера.")
+    broadcast_managers("\n".join(lines))
+
+
+def save_fail_note(ctx: Ctx, name: str, raw: str, kind: str, ident: str, orders: list) -> None:
+    comment = (raw or "").strip()
+    if not comment:
+        return ctx.show("💬 Напишите комментарий текстом", [[cb("⬅️ Отмена", f"c:{kind}:{ident}")]])
+    pending.pop(ctx.uid, None)
+    courier_name = name or (users.get(ctx.uid) or {}).get("name") or "курьер"
+    _notify_fail(orders, FAIL_REASONS["other"], comment, courier_name)
+    back = courier_ru if kind == "g" else courier_city
+    return back(ctx, now_date(), "📨 Комментарий отправлен менеджеру")
+
+
 def _decision_rows(kind: str, ident: str, back: str) -> list:
     return [[cb("✅ Доставлен сегодня", f"c:done:{kind}:{ident}")],
             [cb("❌ Не доставлен", f"c:fail:{kind}:{ident}")],
@@ -448,8 +485,14 @@ def courier(ctx: Ctx, payload: str) -> None:
     if action == "city":
         return courier_city(ctx, today)
 
+    fr_code = ""
     if action in ("g", "o") and len(parts) >= 3:
         kind, ident = action, payload.split(":", 2)[2]
+    elif action == "fr":
+        fp = payload.split(":", 4)
+        if len(fp) != 5 or fp[2] not in FAIL_REASONS or fp[3] not in ("g", "o"):
+            return home(ctx)
+        fr_code, kind, ident = fp[2], fp[3], fp[4]
     elif action in ("done", "fail", "mv") and len(parts) == 4:
         kind, ident = parts[2], parts[3]
     else:
@@ -478,6 +521,18 @@ def courier(ctx: Ctx, payload: str) -> None:
     if action == "done":
         deliver_orders(orders, (users.get(ctx.uid) or {}).get("name") or "курьер", today)
         return back(ctx, today, "✅ Записано: доставлено")
+    if action == "fail":
+        return ctx.show("❌ Почему заказ не доставлен?\nВыберите причину — менеджер сразу получит уведомление:",
+                        _fail_reason_rows(kind, ident))
+    if action == "fr":
+        courier_name = (users.get(ctx.uid) or {}).get("name") or "курьер"
+        if fr_code == "other":
+            pending[ctx.uid] = ("fail_note", kind, ident, orders)
+            return ctx.show("✏️ Напишите причину/комментарий одним сообщением:",
+                            [[cb("⬅️ Отмена", f"c:{kind}:{ident}")]])
+        reason_text = FAIL_REASONS[fr_code]
+        _notify_fail(orders, reason_text, "", courier_name)
+        return back(ctx, today, f"📨 Отправлено менеджеру: {reason_text}")
     return back(ctx, today, "Оставлено в списке")
 
 
@@ -1490,6 +1545,8 @@ def handle_message(u: dict) -> None:
                 return save_frames(ctx, name, raw)
             if mode[0] == "move":
                 return save_move(ctx, name, raw, mode[1], mode[2])
+            if mode[0] == "fail_note":
+                return save_fail_note(ctx, name, raw, mode[1], mode[2], mode[3])
             return save_stock_from_text(ctx, name, raw)
         except Exception:
             log.exception("Ошибка при записи отгрузки/остатка")
