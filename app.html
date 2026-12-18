@@ -19,7 +19,7 @@
   let lastEnd = 0;
   document.addEventListener("touchend", e => {
     const n = Date.now();
-    if (n - lastEnd < 300 && !inViewer(e) && !(e.target.closest && e.target.closest("input,textarea,select"))) e.preventDefault();
+    if (n - lastEnd < 300 && !inViewer(e) && !(e.target.closest && e.target.closest("input,textarea,select,button,a,label,[onclick]"))) e.preventDefault();
     lastEnd = n;
   }, {passive:false});
   document.addEventListener("dblclick", e => { if (!inViewer(e)) e.preventDefault(); }, {passive:false});
@@ -966,7 +966,7 @@ function deliveryView(di, ri){
   const day = window._days[di], r = day.rows[ri];
   window._cur = r;
   const t = new Date(); t.setDate(t.getDate() + 1);
-  const min = t.toISOString().slice(0,10);
+  const min = iso(t);
   sheet(`<h3>${esc(r.place)}</h3><div class="muted">${esc(r.channel)} · ${day.label.toLowerCase()} ${day.date}${r.late ? " · просрочен" : ""}</div>
     <table><tr><th>Кровать</th></tr>${r.beds.map(b => `<tr><td>${esc(b)}</td></tr>`).join("")}</table>
     <div class="muted" style="margin-top:8px">Заказ${r.orders.length > 1 ? "ы" : ""}: ${r.orders.map(esc).join(", ")}${r.phone ? `<br>Телефон: ${esc(r.phone)}` : ""}</div>
@@ -1712,7 +1712,7 @@ async function siteRequestsPage(fresh){
   const rows = window._siteReq.rows;
   const card = r => `<div class="card oc lp" id="sr-${esc(r.order_no)}"
       onmousedown="lpStart('${esc(r.order_no)}')" ontouchstart="lpStart('${esc(r.order_no)}')"
-      onmouseup="lpEnd()" onmouseleave="lpEnd()" ontouchend="lpEnd()" ontouchmove="lpEnd()">
+      onmouseup="lpEnd()" onmouseleave="lpEnd()" ontouchend="lpEnd()" ontouchmove="lpEnd()" ontouchcancel="lpEnd()" oncontextmenu="return false">
       <button class="del-x" onclick="event.stopPropagation();siteRequestDelete('${esc(r.order_no)}',this)" aria-label="Удалить">✕</button>
       <div class="no">${noLabel(r)}<small class="muted"> · ${esc(r.added)}</small></div>
       <div class="nm">${esc(r.name || "Без имени")}</div>

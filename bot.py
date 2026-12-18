@@ -1063,7 +1063,7 @@ def ozon_check():
         oz_state["fails"] += 1
         if oz_state["fails"] == 3:
             for uid, u in list(users.items()):
-                if u["role"] == "manager":
+                if u["role"] == "manager" and allowed(uid, "manager"):
                     mx.send({"type": "user", "id": uid},
                             "⚠️ Не получается получить заказы с Озона (3 проверки подряд). "
                             "Возможно, ключ отозван или у Озона сбой. Подробности в логах бота.")
@@ -1603,8 +1603,8 @@ def main() -> None:
         if _now.weekday() == 2 and _now.hour >= config.COST_WEEK_HOUR and costs.enabled():
             try:  # каждую среду вечером подбиваем неделю четверг–среда
                 if sheets.get_setting("cost_week_done") != str(_now.date()):
-                    sheets.set_setting("cost_week_done", str(_now.date()))
                     res = costs.weekly(_now.date())
+                    sheets.set_setting("cost_week_done", str(_now.date()))
                     if res:
                         notify_pay("📅 Среда, неделя закрыта.\n" + costs.weekly_text(res[-1:]))  # сумма — только тем, кто в PAY_IDS
             except Exception:

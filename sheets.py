@@ -345,7 +345,10 @@ def read_orders(force: bool = False) -> list:
     gen = _orders_bg["gen"]
     try:
         values = orders_ws().get_all_values()
-    except gspread.exceptions.APIError:
+    except gspread.exceptions.APIError as e:
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        if code == 429 or "429" in str(e):
+            raise
         # лист переименовали или переставили, пока бот работал — забываем запомненные листы и находим заново
         _tabs.clear()
         _ws_map["t"] = 0.0
