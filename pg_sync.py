@@ -1,0 +1,101 @@
+"""Фоновая синхронизация Google Таблиц -> PostgreSQL (этап 3: постоянное зеркало).
+
+Работает в отдельном daemon-потоке и включается только при заданном DATABASE_URL.
+Google Таблицы не изменяет (только чтение). При любой ошибке PostgreSQL просто
+логирует её и повторяет попытку на следующем цикле, не останавливая бота.
+"""
+import logging
+import os
+import threading
+import time
+
+import db
+import migrate_to_pg
+import sheets
+
+log = logging.getLogger("orders-bot")
+
+_started = False
+_lock = threading.Lock()
+_state = {"ok": False, "last_at": "", "tabs_ok": 0, "tabs_fail": 0, "last_error": ""}
+
+
+def _interval_sec() -> int:
+    try:
+        mins = max(1, int(os.getenv("PG_SYNC_MINUTES", "15")))
+    except ValueError:
+        mins = 15
+    return mins * 60
+
+
+def status() -> dict:
+    with _lock:
+        return dict(_state)
+
+
+def sync_once() -> dict:
+    """Выполняет один проход синхронизации всех листов в PostgreSQL."""
+    if not db.enabled():
+        return {"ok": False, "error": "DATABASE_URL не задан"}
+    ok, fail = 0, 0
+    worksheets = sheets.get_book().worksheets()
+    for ws in worksheets:
+        title = ws.title
+        try:
+            values = ws.get_all_values()
+            with db.conn() as c:
+                with c.cursor() as cur:
+                    n_dst = migrate_to_pg._sync_snapshot(cur, title, values)
+                    migrate_to_pg._sync_typed(cur, title, values)
+                    st = "ok" if n_dst == len(values) else "mismatch"
+                    cur.execute(
+                        "INSERT INTO sync_log (source, tab_name, rows_src, rows_dst, status) "
+                        "VALUES ('auto', %s, %s, %s, %s)",
+                        (title, len(values), n_dst, st),
+                    )
+                c.commit()
+            ok += 1
+        except Exception:
+            fail += 1
+            log.exception("PostgreSQL sync: ошибка листа %s", title)
+    ts = time.strftime("%d.%m.%Y %H:%M")
+    with _lock:
+        _state.update(ok=(fail == 0), last_at=ts, tabs_ok=ok, tabs_fail=fail, last_error="")
+    log.info("PostgreSQL sync: готово (успешно %d, ошибок %d)", ok, fail)
+    return {"ok": fail == 0, "tabs_ok": ok, "tabs_fail": fail, "last_at": ts}
+
+
+def _loop() -> None:
+    try:
+        db.init_schema()
+        info = db.healthcheck()
+        log.info("PostgreSQL: подключено (таблиц: %d)", info["tables"])
+    except Exception as e:
+        with _lock:
+            _state.update(ok=False, last_error=str(e)[:200])
+        log.exception("PostgreSQL: не удалось инициализировать схему")
+    interval = _interval_sec()
+    time.sleep(90)  # даём боту спокойно прогреть кэш таблиц после старта
+    while True:
+        try:
+            sync_once()
+        except Exception as e:
+            with _lock:
+                _state.update(ok=False, last_error=str(e)[:200])
+            log.exception("PostgreSQL sync: сбой цикла")
+        time.sleep(interval)
+
+
+def start() -> bool:
+    """Запускает фоновую синхронизацию, если задан DATABASE_URL."""
+    global _started
+    if not db.enabled():
+        log.info("PostgreSQL: DATABASE_URL не задан, фоновая синхронизация выключена")
+        return False
+    with _lock:
+        if _started:
+            return False
+        _started = True
+    threading.Thread(target=_loop, daemon=True, name="pg-sync").start()
+    log.info("PostgreSQL: фоновая синхронизация включена (раз в %d мин.)", _interval_sec() // 60)
+    return True

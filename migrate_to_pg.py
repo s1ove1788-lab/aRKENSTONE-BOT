@@ -23,7 +23,7 @@ log = logging.getLogger("migrate")
 
 
 def _all_worksheets():
-    return sheets.orders_ws().spreadsheet.worksheets()
+    return sheets.get_book().worksheets()
 
 
 def _cell(row: list, idx: int) -> str:

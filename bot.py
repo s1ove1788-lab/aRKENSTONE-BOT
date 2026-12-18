@@ -1613,6 +1613,11 @@ def main() -> None:
                      returns=return_apply, pdf=process_pdf, shipped_done=shipped_done)
     except Exception:
         log.exception("Не смог запустить веб-сервер приложения")
+    try:  # фоновое зеркалирование таблиц в PostgreSQL (если задан DATABASE_URL)
+        import pg_sync
+        pg_sync.start()
+    except Exception:
+        log.exception("Не смог запустить фоновую синхронизацию PostgreSQL")
     me = mx.get_me()
     if me.status_code in (401, 403):
         sys.exit("MAX не принял токен. Проверьте MAX_BOT_TOKEN.")
