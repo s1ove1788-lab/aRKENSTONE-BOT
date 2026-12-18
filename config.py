@@ -32,6 +32,7 @@ CREDS_JSON = os.getenv("GOOGLE_CREDENTIALS_JSON", "").strip()
 OZ_CLIENT_ID = os.getenv("OZON_CLIENT_ID", "").strip()  # Озон: Client-Id и ключ API (только чтение)
 OZ_API_KEY = os.getenv("OZON_API_KEY", "").strip()
 OZ_WATCH = os.getenv("OZ_WATCH", "1").strip().lower() not in ("0", "false", "no", "нет")
+OZ_AUTOADD = os.getenv("OZ_AUTOADD", os.getenv("YM_AUTOADD", "1")).strip().lower() not in ("0", "false", "no", "нет")
 COST_SHEET_ID = os.getenv("COST_SHEET_ID", "").strip().strip("\"'")  # отдельная закрытая таблица стоимости доставок
 if "/d/" in COST_SHEET_ID:
     COST_SHEET_ID = COST_SHEET_ID.split("/d/")[1].split("/")[0]

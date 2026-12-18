@@ -66,10 +66,11 @@ def parse_range(text: str, today: date):
         d1, d2 = int(m.group(1)), int(m.group(2))
         if d1 > d2:  # «30-06 ноя»: первая дата в прошлом месяце (30 окт – 6 ноя)
             pm = month - 1 or 12
-            a = _mk(d1, pm, today, today.year - 1 if pm == 12 and month == 1 else None)
             b = _mk(d2, month, today)
-            if a and b and a <= b:
-                return (a, b)
+            if b:
+                a = _mk(d1, pm, today, b.year - 1 if pm == 12 and month == 1 else b.year)
+                if a and a <= b:
+                    return (a, b)
         a, b = _mk(d1, month, today), _mk(d2, month, today)
         if a and b:
             return (a, b) if a <= b else (b, a)
@@ -87,10 +88,11 @@ def parse_range(text: str, today: date):
         d1, d2, month = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if d1 > d2:  # «28-03.01»: первое число — в прошлом месяце (как у словесного варианта выше)
             pm = month - 1 or 12
-            a = _mk(d1, pm, today, today.year - 1 if pm == 12 and month == 1 else None)
             b = _mk(d2, month, today)
-            if a and b and a <= b:
-                return (a, b)
+            if b:
+                a = _mk(d1, pm, today, b.year - 1 if pm == 12 and month == 1 else b.year)
+                if a and a <= b:
+                    return (a, b)
         a, b = _mk(d1, month, today), _mk(d2, month, today)
         if a and b:
             return (a, b) if a <= b else (b, a)
@@ -502,7 +504,7 @@ def parse_frames(text: str, widths: list) -> list:
         line = line.strip()
         if not line:
             continue
-        m = re.fullmatch(r"(\d{2,3})\s+[-−](\d{1,3})\s*(?:шт\.?)?", line, re.I)
+        m = re.fullmatch(r"(\d{2,3})\s+[-−–—]\s*(\d{1,3})\s*(?:шт\.?)?", line, re.I)
         sign = -1
         if not m:
             m = re.fullmatch(r"(\d{2,3})\s*(?:[-–—:=]|\s)\s*(\d{1,3})\s*(?:шт\.?)?", line, re.I)

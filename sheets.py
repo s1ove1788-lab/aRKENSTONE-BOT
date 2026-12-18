@@ -56,7 +56,7 @@ def layout() -> dict:
 
 
 def _col_letter(i: int) -> str:
-    return chr(65 + i)
+    return gspread.utils.rowcol_to_a1(1, i + 1)[:-1]
 USERS_HEADERS = ["ID", "Имя", "Роль"]
 GROUPS_HEADERS = ["Тип", "ID"]
 STOCK_HEADERS = ["Дата и время", "Размер", "Остаток, шт.", "Кто внёс"]
@@ -796,7 +796,7 @@ def _revision_ws():
 
 def _revision_rows(fresh: bool = False) -> list:
     """Все строки ревизий как список словарей (ключи — заголовки), плюс номер строки в таблице."""
-    values = _revision_ws().get_all_values()
+    values = _revision_ws().get_all_values(fresh=fresh)
     out = []
     for i, v in enumerate(values[1:], start=2):
         if len(v) <= _REV_COLS["Ревизия"] or not v[_REV_COLS["Ревизия"]].strip():
@@ -1399,12 +1399,12 @@ def inv_new(kind: str, name: str, unit: str = "", minimum: float = 0) -> None:
     row[cols["name"]], row[cols["qty"]], row[cols["unit"]] = name, 0, unit
     if minimum:
         row[cols["min"]] = int(minimum) if float(minimum).is_integer() else minimum
-    ws.append_row(row, value_input_option="USER_ENTERED")
+    ws.append_row(row, value_input_option="RAW")
 
 
 # --------------------------------------------------------------- возвраты
 RETURNS_HEADERS = ["Дата", "Тип возврата", "Размер", "Статус"]
-RET_TAKEN = "Принят на склад"
+RET_TAKEN = "Забрал курьер"
 RET_DONE = "Принят на склад"
 
 
@@ -1646,9 +1646,8 @@ def sort_orders() -> int:
     lay = _set_layout(values[0])
     if "ship" not in lay:
         return 0
-    width = max(lay.values()) + 1
+    width = max(max(lay.values()) + 1, max((len(v) for v in values[1:]), default=0))
     body = [list(v) + [""] * (width - len(v)) for v in values[1:]]
-    body = [v[:max(width, len(v))] for v in body]
     filled = [v for v in body if any(x.strip() for x in v)]
     today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
     st = lay.get("status")
@@ -1666,7 +1665,10 @@ def sort_orders() -> int:
     if ws.get_all_values(fresh=True) != values:
         log.info("Сортировка заказов отложена: таблицу только что поменяли, попробую в следующий раз")
         return 0
-    ws.update(range_name=f"A2:{_col_letter(len(out[0]) - 1)}{len(out) + 1}", values=out, value_input_option="RAW")
+    last_col = _col_letter(width - 1)
+    ws.update(range_name=f"A2:{last_col}{len(out) + 1}", values=out, value_input_option="RAW")
+    if len(values) - 1 > len(out):
+        ws.batch_clear([f"A{len(out) + 2}:{last_col}{len(values)}"])
     _colored.clear()
     _invalidate()
     safe_sync_colors()

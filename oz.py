@@ -406,7 +406,7 @@ def poll(notify) -> dict:
     fresh = sorted((p for pn, p in current.items() if pn not in seen and pn not in in_table), key=lambda p: p.get("in_process_at") or "")
     if fresh:
         tags, added = {}, 0
-        if config.YM_AUTOADD:
+        if config.OZ_AUTOADD:
             to_add, by_posting = [], {}
             for p in fresh:
                 got = to_table_orders(enrich(p))

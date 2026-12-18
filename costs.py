@@ -160,10 +160,14 @@ def resort() -> int:
         except ValueError:
             return x
 
+    prev_len = len(vals)
     n = len(vals)
-    ws.batch_clear([f"A2:J{n + 50}"])
     ws.update(range_name=f"A2:H{n + 1}", value_input_option="RAW",
               values=[[v[0], v[1], v[2], num(v[3]), "", v[5], v[6], v[7]] for v in vals])
+    # Чистим возможный хвост ниже новых данных, только после успешной записи
+    tail_end = max(prev_len + 1, n + 50)
+    if tail_end > n + 1:
+        ws.batch_clear([f"A{n + 2}:J{tail_end}"])
     _write_totals(ws, 2, n + 1)
     paint(ws, {i: v[1].strip() for i, v in enumerate(vals, start=2) if v[1].strip()})
     weekly(datetime.now(ZoneInfo(config.TIMEZONE)).date())
@@ -190,7 +194,10 @@ def migrate() -> str:
             if r:
                 d = r[1]
                 if (d - delivered).days > 60:
-                    d = d.replace(year=d.year - 1)
+                    try:
+                        d = d.replace(year=d.year - 1)
+                    except ValueError:  # 29 февраля -> 28 февраля
+                        d = d.replace(year=d.year - 1, day=28)
                 a = d.strftime("%d.%m.%Y")
         out.append((i, a, h))
     ws.update(range_name="A1:J1", values=[HEADERS], value_input_option="RAW")
@@ -340,7 +347,10 @@ def backfill(today) -> tuple:
         except ValueError:
             continue
         if day > today:  # декабрьская доставка, а сейчас январь
-            day = date(today.year - 1, mo, d)
+            try:
+                day = date(today.year - 1, mo, d)
+            except ValueError:
+                continue
         t = (int(m.group(3) or 0), int(m.group(4) or 0))
         by_day.setdefault(day, []).append((t, o))
     added = 0

@@ -990,8 +990,9 @@ def broadcast(text: str, skip_uid=None, safe_text: str = None) -> None:
             ctx = Ctx(uid)
             ctx.fresh = True  # уведомление пришло ниже меню — поднимаем меню вниз
             home(ctx)
+    group_body = safe_text if safe_text is not None else text
     for c in groups:
-        mx.send({"type": "chat", "id": c}, text)
+        mx.send({"type": "chat", "id": c}, group_body)
     try:  # то же уведомление о новом заказе — на телефоны с приложением
         import webapp
         webapp.push_order_text(text)
@@ -1168,7 +1169,32 @@ def handle_message(u: dict) -> None:
         else:
             mx.send(reply_to, text)
 
-    # --- PDF от менеджера
+    # --- групповые чаты: только уведомления (управлять подпиской может только менеджер)
+    if in_group:
+        chat_id = reply_to["id"]
+        if cmd in ("/start", "/subscribe"):
+            if sender_id not in config.MANAGER_IDS:
+                return
+            if chat_id not in groups:
+                groups.append(chat_id)
+                try:
+                    sheets.add_group(chat_id)
+                except Exception:
+                    log.exception("Не смог записать группу")
+            mx.send(reply_to, "✅ Буду присылать сюда уведомления о новых заказах.")
+        elif cmd == "/stop":
+            if sender_id not in config.MANAGER_IDS:
+                return
+            if chat_id in groups:
+                groups.remove(chat_id)
+                try:
+                    sheets.remove_group(chat_id)
+                except Exception:
+                    log.exception("Не смог удалить группу")
+            mx.send(reply_to, "Отписал этот чат от уведомлений.")
+        return
+
+    # --- PDF от менеджера (только в личных сообщениях, не в группах)
     files = [a for a in body.get("attachments") or [] if a.get("type") == "file"]
     if files:
         if ctx:
@@ -1189,27 +1215,6 @@ def handle_message(u: dict) -> None:
                 ok_any = process_pdf(url, filename, say, name, sender_id) or ok_any
         if ctx and ok_any and config.CLEAN_CHAT and user_mid:
             mx.delete(user_mid, reply_to)  # PDF уже в таблице — убираем из чата
-        return
-
-    # --- групповые чаты: только уведомления
-    if in_group:
-        chat_id = reply_to["id"]
-        if cmd in ("/start", "/subscribe"):
-            if chat_id not in groups:
-                groups.append(chat_id)
-                try:
-                    sheets.add_group(chat_id)
-                except Exception:
-                    log.exception("Не смог записать группу")
-            mx.send(reply_to, "✅ Буду присылать сюда уведомления о новых заказах.")
-        elif cmd == "/stop":
-            if chat_id in groups:
-                groups.remove(chat_id)
-                try:
-                    sheets.remove_group(chat_id)
-                except Exception:
-                    log.exception("Не смог удалить группу")
-            mx.send(reply_to, "Отписал этот чат от уведомлений.")
         return
 
     if user_mid:
