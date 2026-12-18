@@ -1515,6 +1515,23 @@ def handle_message(u: dict) -> None:
             ctx.show(text, [MENU_BTN])
         return bg_check(ctx, "Проверяю Яндекс Маркет…", market_check, _show)
 
+    if cmd == "/backup" and sender_id in config.MANAGER_IDS:
+        try:
+            import pg_backup
+            res = pg_backup.create_backup()
+            if res.get("ok"):
+                return ctx.show(
+                    f"💾 Бэкап PostgreSQL создан\n\n"
+                    f"Файл: {res['name']}\n"
+                    f"Размер: {res['size_kb']} KB\n"
+                    f"Таблиц: {res['tables']}, строк: {res['rows']}\n"
+                    f"Всего копий в /app/data/backups: {res['kept']}",
+                    [MENU_BTN],
+                )
+            return ctx.show(f"⚠️ Не удалось создать бэкап: {res.get('error')}", [MENU_BTN])
+        except Exception as e:
+            log.exception("Ошибка /backup")
+            return ctx.show(f"⚠️ Ошибка бэкапа: {str(e)[:200]}", [MENU_BTN])
     if cmd == "/stop":
         users.pop(sender_id, None)
         pending.pop(sender_id, None)
@@ -1618,6 +1635,11 @@ def main() -> None:
         pg_sync.start()
     except Exception:
         log.exception("Не смог запустить фоновую синхронизацию PostgreSQL")
+    try:  # ежедневный автобэкап PostgreSQL в /app/data/backups/ (без зависимости от pg_dump)
+        import pg_backup
+        pg_backup.start()
+    except Exception:
+        log.exception("Не смог запустить автобэкап PostgreSQL")
     me = mx.get_me()
     if me.status_code in (401, 403):
         sys.exit("MAX не принял токен. Проверьте MAX_BOT_TOKEN.")
