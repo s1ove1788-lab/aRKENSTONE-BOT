@@ -2784,6 +2784,47 @@ function chatSeen(v){
 /* Новые сообщения. Пока приложение на экране, сервер держит запрос до 25 сек и отвечает, как только что-то
    появилось («долгий запрос»): в чате сообщение приходит сразу, на других вкладках сразу обновляется значок.
    Свёрнутое приложение запросов не держит — там работают пуш-уведомления. */
+/* Звук и вибрация при входящем сообщении (стиль «аськи»): чистый Web Audio + navigator.vibrate, без внешних mp3. */
+let _sndCtx = null, _sndAt = 0;
+function _unlockSound(){
+  try {
+    if (!_sndCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) _sndCtx = new AC();
+    }
+    if (_sndCtx && _sndCtx.state === "suspended") _sndCtx.resume().catch(() => {});
+  } catch(_) {}
+}
+["pointerdown", "touchstart", "keydown"].forEach(ev =>
+  document.addEventListener(ev, _unlockSound, {once: false, passive: true})
+);
+function chatNotify(){
+  if (localStorage.getItem("ark_chat_sound") === "0") return;
+  const now = Date.now();
+  if (now - _sndAt < 1200) return;
+  _sndAt = now;
+  try { if (navigator.vibrate) navigator.vibrate([80, 40, 120]); } catch(_) {}
+  try {
+    _unlockSound();
+    if (!_sndCtx || _sndCtx.state !== "running") return;
+    const t0 = _sndCtx.currentTime;
+    const beep = (start, f1, f2, dur, peak) => {
+      const o = _sndCtx.createOscillator(), g = _sndCtx.createGain();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(f1, t0 + start);
+      o.frequency.exponentialRampToValueAtTime(f2, t0 + start + dur);
+      g.gain.setValueAtTime(0.0001, t0 + start);
+      g.gain.linearRampToValueAtTime(peak, t0 + start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+      o.connect(g); g.connect(_sndCtx.destination);
+      o.start(t0 + start); o.stop(t0 + start + dur + 0.02);
+    };
+    // Двойной «аськин» отклик: короткий нырок + звонкий подъём
+    beep(0.00, 740, 560, 0.11, 0.18);
+    beep(0.16, 860, 1180, 0.15, 0.20);
+  } catch(_) {}
+}
+
 async function chatPoll(room){
   room = room || chat;
   if (room !== chat) return;  // сработал таймер старого диалога
@@ -2797,10 +2838,12 @@ async function chatPoll(room){
     const since = room.epoch ? room.rev : 0, w = since ? "&wait=1" : "";
     if (!room.peer) chatMarkSeen();
     const seenQ = `&seen=${chatSeen()}`, first = !room.epoch;
+    const prevDmUnread = window._dmUnread || 0;
     const d = await call(room.peer ? `/api/dm?peer=${encodeURIComponent(room.peer)}&since=${since}${w}${seenQ}${room.presence ? "&on=" + (room.presence.online ? 1 : 0) : ""}${w ? "&rd=" + (room.read ?? -1) : ""}`
                                    : `/api/chat?since=${since}${w}${seenQ}${w ? `&du=${window._dmUnread || 0}&ep=${encodeURIComponent(room.epoch)}&rd=${room.read ?? -1}&on=${room.online ?? -1}&fu=${window._feedUnread ?? -1}` : ""}`);
     ok = true;
     if (room !== chat) return;  // пока ждали ответ, человек открыл другой диалог
+    const dmIncreased = ("dm_unread" in d) && !first && d.dm_unread > prevDmUnread;
     if ("dm_unread" in d) window._dmUnread = d.dm_unread;
     if ("feed_unread" in d) { window._feedUnread = d.feed_unread; bellBadge(); }
     if (room.peer && "all_unread" in d) window._allUnread = d.all_unread;
@@ -2816,6 +2859,7 @@ async function chatPoll(room){
       if (i >= 0) { room.msgs[i] = m; changed.push(m); } else added.push(m);
     }
     room.rev = Math.max(room.rev, d.rev || 0);
+    if (!first && (dmIncreased || added.some(m => !m.mine))) chatNotify();
     if (added.length || changed.length) {
       room.msgs = room.msgs.concat(added).sort((a, b) => a.id - b.id).slice(-500);
       room.last = room.msgs.length ? room.msgs[room.msgs.length - 1].id : 0;
