@@ -193,9 +193,29 @@ def _app_ws():
 
 
 def devices(force: bool = False) -> dict:
-    """{КОД: {"name", "role", "row"}} — кого пустили в приложение."""
+    """{КОД: {"name", "role", "row"}} — кого пустили в приложение.
+    Приоритет: кэш (30с) -> PostgreSQL (основной) -> Google Таблица (резерв)."""
     if force or time.time() - _devices["t"] > 30:
         labels = {v.lower(): k for k, v in ROLE_LABELS.items()}
+        if _pg_chat_on():
+            try:
+                import db
+                with db.conn() as c:
+                    with c.cursor() as cur:
+                        cur.execute("SELECT code, name, role FROM app_devices ORDER BY code ASC")
+                        rows = cur.fetchall()
+                data = {}
+                for i, (raw_code, name, role_label) in enumerate(rows, start=2):
+                    code = norm_code(raw_code or "")
+                    rl = (role_label or "").strip().lower()
+                    role = labels.get(rl) or ROLE_WORDS.get(rl) or (rl if rl in ROLE_LABELS else None)
+                    if code and role:
+                        data[code] = {"name": (name or "").strip(), "role": role, "row": i}
+                if data:
+                    _devices.update(t=time.time(), data=data)
+                    return _devices["data"]
+            except Exception as e:
+                log.warning("PostgreSQL недоступен для app_devices (%s) — читаю резерв Google Таблиц", e)
         data = {}
         for i, v in enumerate(_app_ws().get_all_values()[1:], start=2):
             code = norm_code(v[0] if v else "")
@@ -208,14 +228,32 @@ def devices(force: bool = False) -> dict:
 
 
 def add_device(code: str, role: str, name: str, who: str) -> None:
-    ws = _app_ws()
-    row = [code, name, ROLE_LABELS[role], datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m.%Y %H:%M"), who]
-    have = devices(force=True)
-    if code in have:
-        r = have[code]["row"]
-        ws.update(values=[row], range_name=f"A{r}:E{r}", value_input_option="RAW")
-    else:
+    added_at = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m.%Y %H:%M")
+    role_label = ROLE_LABELS[role]
+    row = [code, name, role_label, added_at, who]
+
+    def _sheet_write():
+        ws = _app_ws()
+        vals = ws.get_all_values()
+        for i, v in enumerate(vals[1:], start=2):
+            if norm_code(v[0] if v else "") == code:
+                ws.update(values=[row], range_name=f"A{i}:E{i}", value_input_option="RAW")
+                return
         ws.append_row(row, value_input_option="RAW")
+
+    if _pg_chat_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO app_devices (code, name, role, added_at, added_by) VALUES (%s,%s,%s,%s,%s) "
+                    "ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role",
+                    (code, name, role_label, added_at, who),
+                )
+            c.commit()
+        sheets._mirror_async(_sheet_write, f"add_device:{code}")
+    else:
+        _sheet_write()
     admin_grant(code, role == "admin", who)  # назначение администратора сервер помнит у себя, таблице в этом не верит
     devices(force=True)
 
@@ -224,7 +262,23 @@ def remove_device(code: str) -> bool:
     have = devices(force=True)
     if code not in have:
         return False
-    _app_ws().delete_rows(have[code]["row"])
+
+    def _sheet_write():
+        ws = _app_ws()
+        for i, v in enumerate(ws.get_all_values()[1:], start=2):
+            if norm_code(v[0] if v else "") == code:
+                ws.delete_rows(i)
+                return
+
+    if _pg_chat_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM app_devices WHERE code = %s", (code,))
+            c.commit()
+        sheets._mirror_async(_sheet_write, f"remove_device:{code}")
+    else:
+        _sheet_write()
     admin_grant(code, False)
     devices(force=True)
     return True
