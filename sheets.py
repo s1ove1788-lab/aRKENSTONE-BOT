@@ -373,8 +373,47 @@ def _orders_refresh_bg() -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+def _mirror_orders_to_pg(rows: list) -> None:
+    if not _pg_on() or not rows:
+        return
+    import db
+    data = [
+        (
+            r.get("order_no", ""), r.get("int_no", ""), r.get("kind", ""), r.get("channel", ""),
+            r.get("ship", ""), r.get("delivery", ""), r.get("size", ""), r.get("color", ""),
+            r.get("article", ""), int(r.get("qty") or 1), r.get("phone", ""), r.get("address", ""),
+            r.get("status", ""), r.get("client", ""), r.get("comment", ""),
+            json.dumps(r, ensure_ascii=False),
+        )
+        for r in rows
+    ]
+
+    def _run():
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM orders")
+                cur.executemany(
+                    "INSERT INTO orders (order_no, int_no, kind, channel, ship_date, delivery_date, "
+                    "size, color, article, qty, phone, address, status, client_name, comment, raw_json) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                    data,
+                )
+            c.commit()
+    _mirror_async(_run, "orders_sync")
+
+
+def _load_orders_from_pg() -> list:
+    if not _pg_on():
+        return []
+    import db
+    with db.conn() as c:
+        with c.cursor() as cur:
+            cur.execute("SELECT raw_json FROM orders ORDER BY id ASC")
+            return [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in cur.fetchall()]
+
+
 def read_orders(force: bool = False) -> list:
-    """Заказы. Без force — из памяти сразу (свежее подтянет фон); force — прямо из Google (перед записью)."""
+    """Заказы. Без force — из памяти сразу; при 429 от Google — резервное чтение из PostgreSQL."""
     now = time.time()
     _orders_bg["used"] = now
     if not force and _cache["rows"] is not None:
@@ -389,6 +428,11 @@ def read_orders(force: bool = False) -> list:
     except gspread.exceptions.APIError as e:
         code = getattr(getattr(e, "response", None), "status_code", None)
         if code == 429 or "429" in str(e):
+            if not force:
+                pg_rows = _load_orders_from_pg()
+                if pg_rows:
+                    log.warning("Google 429: заказы прочитаны из резервной базы PostgreSQL (%d шт.)", len(pg_rows))
+                    return pg_rows
             raise
         # лист переименовали или переставили, пока бот работал — забываем запомненные листы и находим заново
         _tabs.clear()
@@ -397,6 +441,7 @@ def read_orders(force: bool = False) -> list:
     rows = _parse_orders(values)
     if gen == _orders_bg["gen"]:
         _cache.update(t=time.time(), rows=rows)
+        _mirror_orders_to_pg(rows)
     return rows
 
 

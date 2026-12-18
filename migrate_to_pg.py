@@ -45,7 +45,26 @@ def _sync_snapshot(cur, tab_name: str, values: list) -> int:
 def _sync_typed(cur, tab_name: str, values: list) -> None:
     """Заполняет профильные таблицы для ключевых листов (если заголовки совпадают)."""
     body = values[1:] if len(values) > 1 else []
-    if tab_name == config.USERS_TAB:
+    if tab_name == (config.SHEET_TAB or "Заказы"):
+        rows = sheets._parse_orders(values)
+        cur.execute("DELETE FROM orders")
+        if rows:
+            cur.executemany(
+                "INSERT INTO orders (order_no, int_no, kind, channel, ship_date, delivery_date, "
+                "size, color, article, qty, phone, address, status, client_name, comment, raw_json) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                [
+                    (
+                        r.get("order_no", ""), r.get("int_no", ""), r.get("kind", ""), r.get("channel", ""),
+                        r.get("ship", ""), r.get("delivery", ""), r.get("size", ""), r.get("color", ""),
+                        r.get("article", ""), int(r.get("qty") or 1), r.get("phone", ""), r.get("address", ""),
+                        r.get("status", ""), r.get("client", ""), r.get("comment", ""),
+                        json.dumps(r, ensure_ascii=False),
+                    )
+                    for r in rows
+                ],
+            )
+    elif tab_name == config.USERS_TAB:
         cur.execute("DELETE FROM bot_users")
         for r in body:
             uid = _cell(r, 0)
