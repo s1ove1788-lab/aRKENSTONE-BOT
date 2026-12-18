@@ -302,34 +302,44 @@ def wait_change(check, timeout: float = LONG_POLL_SEC):
 # «В сети»: у человека открыто приложение. Открытое приложение всегда держит «долгий запрос» или шлёт запросы;
 # свёрнутое — молчит (уведомления APK сюда не считаются). Нет запросов 40 сек — «не в сети».
 ONLINE_SEC = 35
+_presence_lock = threading.Lock()
 _seen: dict = {}      # код телефона -> время последнего запроса
 _holding: dict = {}   # код телефона -> сколько «долгих запросов» сейчас ждёт
 _away: dict = {}      # код телефона -> когда приложение свернули (телефон сам сообщает)
 
 
 def touch(code: str) -> None:
-    was = is_online(code)
-    _seen[code] = time.time()
+    with _presence_lock:
+        was = _is_online_locked(code)
+        _seen[code] = time.time()
     if not was:
         wake()  # человек появился в сети — у собеседников статус обновится сразу
 
 
-def is_online(code: str) -> bool:
+def _is_online_locked(code: str) -> bool:
     if _away.get(code, 0) >= _seen.get(code, 0):  # свернули после последнего запроса — сразу «не в сети»
         return False
     return _holding.get(code, 0) > 0 or time.time() - _seen.get(code, 0) < ONLINE_SEC
 
 
+def is_online(code: str) -> bool:
+    with _presence_lock:
+        return _is_online_locked(code)
+
+
 def away(code: str) -> None:
-    was = is_online(code)
-    _away[code] = time.time()
+    with _presence_lock:
+        was = _is_online_locked(code)
+        _away[code] = time.time()
     if was:
         wake()
 
 
 def presence(code: str) -> dict:
-    t = _seen.get(code)
-    if is_online(code):
+    with _presence_lock:
+        t = _seen.get(code)
+        online = _is_online_locked(code)
+    if online:
         return {"online": True, "seen": ""}
     if not t:
         return {"online": False, "seen": ""}
@@ -342,27 +352,31 @@ def presence(code: str) -> dict:
 
 def hold_wait(code: str, check) -> None:
     """Долгий запрос: пока ждём — человек в сети."""
-    _holding[code] = _holding.get(code, 0) + 1
+    with _presence_lock:
+        _holding[code] = _holding.get(code, 0) + 1
     start = time.time()
     try:
         wait_change(check)
     finally:
-        _holding[code] = max(0, _holding.get(code, 1) - 1)
-        if _away.get(code, 0) < start:  # пока ждали, приложение не сворачивали
-            _seen[code] = time.time()
+        with _presence_lock:
+            _holding[code] = max(0, _holding.get(code, 1) - 1)
+            if _away.get(code, 0) < start:  # пока ждали, приложение не сворачивали
+                _seen[code] = time.time()
 
 
 # Запись чата в Google Таблицу — в фоне, по очереди: телефону отвечаем сразу, не дожидаясь Google (1–3 сек).
 import queue
 
 _sheet_q: "queue.Queue" = queue.Queue()
+_sheet_lock = threading.Lock()
 _sheet_worker_on = [False]
 
 
 def _sheet_later(job, what: str) -> None:
-    if not _sheet_worker_on[0]:
-        _sheet_worker_on[0] = True
-        threading.Thread(target=_sheet_worker, daemon=True).start()
+    with _sheet_lock:
+        if not _sheet_worker_on[0]:
+            _sheet_worker_on[0] = True
+            threading.Thread(target=_sheet_worker, daemon=True).start()
     _sheet_q.put((job, what))
 
 
@@ -403,18 +417,24 @@ def _chat_load() -> None:
 
 # Кто до какого сообщения дочитал общий чат: по этому у своих сообщений рисуются галочки «прочитано».
 # Хранится в базе на сервере (рядом с личными сообщениями), чтобы галочки не сбрасывались при обновлении бота.
+_reads_lock = threading.Lock()
 _reads = {"loaded": False, "by": {}}
 
 
 def _reads_load() -> None:
-    if _reads["loaded"]:
-        return
+    with _reads_lock:
+        if _reads["loaded"]:
+            return
     try:
         with _dm_lock:
-            _reads["by"] = {r[0]: int(r[1] or 0) for r in _dm_db().execute("SELECT code, last FROM chat_read").fetchall()}
+            loaded = {r[0]: int(r[1] or 0) for r in _dm_db().execute("SELECT code, last FROM chat_read").fetchall()}
     except Exception:
         log.exception("Чат: не смог прочитать отметки «прочитано»")
-    _reads["loaded"] = True
+        loaded = {}
+    with _reads_lock:
+        if not _reads["loaded"]:
+            _reads["by"] = loaded
+            _reads["loaded"] = True
 
 
 def chat_mark(code: str, last: int) -> None:
@@ -423,9 +443,10 @@ def chat_mark(code: str, last: int) -> None:
     with _chat_lock:
         _chat_load()
         last = min(last, max((m["id"] for m in _chat["msgs"]), default=0))
-    if last <= _reads["by"].get(code, 0):
-        return
-    _reads["by"][code] = last
+    with _reads_lock:
+        if last <= _reads["by"].get(code, 0):
+            return
+        _reads["by"][code] = last
     push_clear(code, "chat")
     try:
         with _dm_lock:
@@ -440,7 +461,8 @@ def chat_mark(code: str, last: int) -> None:
 def chat_read_by_others(code: str) -> int:
     """До какого сообщения дочитал хоть кто-то, кроме самого человека."""
     _reads_load()
-    return max((v for c, v in _reads["by"].items() if c != code), default=0)
+    with _reads_lock:
+        return max((v for c, v in _reads["by"].items() if c != code), default=0)
 
 
 def online_count() -> tuple:
@@ -3122,7 +3144,10 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                     diff_s = logic.fmt_qty(float(r["counted"].replace(",", ".")) - float((r["system_qty"] or "0").replace(",", ".")))
                 except ValueError:
                     pass
-            wr.writerow([r["area_label"], r["name"], r["unit"], r["system_qty"], r["counted"], diff_s, r["counted_by"], r["counted_at"]])
+            def _csv_safe(v):
+                s = str(v)
+                return ("'" + s) if s and s[0] in ("=", "+", "-", "@", "\t", "\r") else s
+            wr.writerow([_csv_safe(x) for x in (r["area_label"], r["name"], r["unit"], r["system_qty"], r["counted"], diff_s, r["counted_by"], r["counted_at"])])
         return 200, {"csv": buf.getvalue(), "filename": f"revision_{rid or 'all'}.csv"}
     if path == "/api/manager/orders" and ({"manager", "courier"} & set(tabs)):  # курьеру — тот же список заказов, что у менеджера
         return 200, open_orders(today)
@@ -3400,7 +3425,7 @@ def site_order(key: str, body: dict) -> tuple:
     if cfg.get("interior"):
         extra.append("хочет увидеть в интерьере")
     notes = "Заявка с сайта: " + name + (" · " + ", ".join(extra) if extra else "") + " · адрес уточнить"
-    order_no = "S" + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%y%m%d%H%M%S")
+    order_no = "S" + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%y%m%d%H%M%S") + "-" + secrets.token_hex(2).upper()
     o = Order(kind="город", ship_date="", delivery_date="", size=f"{width}×{legs}", color=color,
               order_no=order_no, article=(f"DY.{legs}.{width}.{code}" if code else ""),
               shipment_or_phone=phone, channel="САЙТ", address=notes, qty=1)
@@ -3485,20 +3510,29 @@ def once(key: str, run) -> tuple:
 
 class Handler(BaseHTTPRequestHandler):
     def _body(self) -> bytes:
+        limit = 100_000
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
-            out = b""
+            out = bytearray()
             while True:
-                size = int((self.rfile.readline() or b"0").split(b";")[0].strip() or b"0", 16)
-                if size == 0:
-                    self.rfile.readline()
-                    return out
-                out += self.rfile.read(size)
-                self.rfile.readline()
-        return self.rfile.read(min(max(0, _int(self.headers.get("Content-Length"), 0)), 100_000))
+                line = self.rfile.readline(limit + 1)
+                try:
+                    size = int((line or b"0").split(b";")[0].strip() or b"0", 16)
+                except ValueError:
+                    return b""
+                if size <= 0:
+                    self.rfile.readline(1024)
+                    return bytes(out)
+                if len(out) + size > limit:
+                    return bytes(out[:limit])
+                out.extend(self.rfile.read(size))
+                self.rfile.readline(1024)
+        return self.rfile.read(min(max(0, _int(self.headers.get("Content-Length"), 0)), limit))
 
     def _send(self, code: int, data: bytes, ctype: str, cache: str = "no-store", extra: dict = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
@@ -3555,7 +3589,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._send(404, b"", "text/plain")
             ctype = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[name.rsplit(".", 1)[1]]
-            return self._send(200, data, ctype, "private, max-age=31536000, immutable")
+            return self._send(200, data, ctype, "private, no-cache")
         if path in ("/health", "/ok"):
             return self._send(200, b"ok", "text/plain")
         name, ctype = STATIC.get(path, STATIC["/"])

@@ -568,7 +568,16 @@ async function call(path, body){
   const kept = body && _actIds[sig] && Date.now() - _actIds[sig].at < 600000 ? _actIds[sig].id : null;
   const headers = {"X-Token": TOKEN, "Content-Type": "application/json"};
   if (body) headers["X-Action"] = kept || actNew();
-  const send = () => fetch(path, {method: body ? "POST" : "GET", headers, body: payload});
+  const isLongPoll = /^\/api\/(chat|dm)(?:\?|$)/.test(path) && !body;
+  const send = async () => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), isLongPoll ? 75000 : 30000);
+    try {
+      return await fetch(path, {method: body ? "POST" : "GET", headers, body: payload, signal: ac.signal});
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   try {
     try { r = await send(); }
     catch(e) {
@@ -1250,7 +1259,8 @@ function shipLog(){
 }
 
 function shippedForm(){
-  sheet(`<h3>Кровати отгружены?</h3><div class="muted">Отметим ${window._prod.today} шт. на сегодня: впишем в таблицу отгрузки, спишем со склада в упаковке и сообщим менеджеру.</div>
+  const qty = (window._prod.pack && window._prod.pack.qty != null) ? window._prod.pack.qty : (window._prod.today ?? 0);
+  sheet(`<h3>Кровати отгружены?</h3><div class="muted">Отметим ${qty} шт. на сегодня: впишем в таблицу отгрузки, спишем со склада в упаковке и сообщим менеджеру.</div>
     <div class="actions"><button class="btn" onclick="closeSheet()">Отмена</button>
     <button class="btn main" onclick="act(this,'/api/prod/shipped',{})">Да, отгружены</button></div>`);
 }
@@ -2265,7 +2275,7 @@ async function moneyPage(keep, holder){
   window._mh = h; window._moneyK = null;
   const old = keep && $("#m-name") ? {day: $("#m-day").value} : {};
   clearTimeout(window._moneyT);
-  const my = nav;
+  const my = ++nav;
   page("Подотчётные финансы", `<div class="empty" id="m-wait">Загружаю…</div>`, () => moneyPage());
   let d;
   try { d = await call("/api/tech/money?holder=" + h); }
@@ -2982,8 +2992,9 @@ function msgHtml(m, prev){
   const day = chatDay(m.t), pday = prev ? chatDay(prev.t) : null;
   const isNew = chat.newFrom === m.id;
   const cont = prev && pday === day && prev.name === m.name && prev.mine === m.mine && !isNew;
-  const linked = esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')
-    .replace(/(\+?[78][\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2})/g, m2 => `<a href="tel:${m2.replace(/[^\d+]/g, "")}">${m2}</a>`);
+  const linked = esc(m.text).replace(/(https?:\/\/[^\s<]+)|(\+?[78][\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2})/g,
+    (all, url, phone) => url ? `<a href="${url}" target="_blank" rel="noopener">${url}</a>`
+      : `<a href="tel:${phone.replace(/[^\d+]/g, "")}">${phone}</a>`);
   const big = onlyEmoji(m.text) && !m.photo && !m.reply;
   const group = !m.mine && !chat.peer;  // в общем чате у чужих сообщений — аватарка и имя
   const read = m.id <= (chat.read || 0);
@@ -3281,6 +3292,9 @@ async function chatSend(){
     if (room === chat) {
       pendingSync();
       if (!ta.value.trim()) { ta.value = text; grow(ta); }  // текст не теряем — можно нажать «Отправить» ещё раз
+      if (photo && !room.photo) { room.photo = photo; try { $("#ph-prev").src = URL.createObjectURL(photo); $("#ph-box").hidden = false; } catch(_) {} }
+      if (reply && !room.reply) { chatReply(reply); }
+      goSync();
     }
     toast(e.message);
   }

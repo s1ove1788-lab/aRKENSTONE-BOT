@@ -1,6 +1,7 @@
 """Тонкая обёртка над HTTP API мессенджера MAX."""
 import json
 import logging
+import os
 import time
 
 import requests
@@ -228,17 +229,30 @@ def get_updates(marker):
 
 
 def download(url: str, dest: str) -> None:
+    from urllib.parse import urlparse
+    api_host = (urlparse(config.API).hostname or "").lower()
+    url_host = (urlparse(url).hostname or "").lower()
     r = requests.get(url, stream=True, timeout=60)
-    if r.status_code in (401, 403):
-        r = requests.get(url, stream=True, timeout=60, headers=_headers())
-    r.raise_for_status()
-    size = 0
-    with open(dest, "wb") as f:
-        for part in r.iter_content(65536):
-            size += len(part)
-            if size > MAX_PDF_BYTES:
-                raise ValueError("Файл слишком большой (больше 20 МБ).")
-            f.write(part)
+    try:
+        if r.status_code in (401, 403) and api_host and url_host == api_host:
+            r.close()
+            r = requests.get(url, stream=True, timeout=60, headers=_headers())
+        r.raise_for_status()
+        size = 0
+        with open(dest, "wb") as f:
+            for part in r.iter_content(65536):
+                size += len(part)
+                if size > MAX_PDF_BYTES:
+                    raise ValueError("Файл слишком большой (больше 20 МБ).")
+                f.write(part)
+    except Exception:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+    finally:
+        r.close()
 
 
 # ------------------------------------------------------- меню команд бота
