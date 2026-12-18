@@ -37,10 +37,13 @@ def sync_once() -> dict:
     """Выполняет один проход синхронизации всех листов в PostgreSQL."""
     if not db.enabled():
         return {"ok": False, "error": "DATABASE_URL не задан"}
+    SKIP_TABS = {"Чат"}  # чат теперь живёт напрямую в PostgreSQL и не синхронизируется с Google Таблицами
     ok, fail = 0, 0
     worksheets = sheets.get_book().worksheets()
     for ws in worksheets:
         title = ws.title
+        if title in SKIP_TABS:
+            continue
         try:
             values = ws.get_all_values()
             with db.conn() as c:

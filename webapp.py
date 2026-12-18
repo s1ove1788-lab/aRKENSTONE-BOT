@@ -394,11 +394,47 @@ def _sheet_worker() -> None:
                 log.exception("Чат: не смог записать в таблицу (%s)", what)
 
 
+def _pg_chat_on() -> bool:
+    try:
+        import db
+        return db.enabled()
+    except Exception:
+        return False
+
+
 def _chat_load() -> None:
     if _chat["loaded"]:
         return
     labels = {v.lower(): k for k, v in ROLE_LABELS.items()}
     msgs = []
+    if _pg_chat_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, ts, code, name, role, message, edited, reply_to, photo, deleted "
+                    "FROM chat_messages ORDER BY id ASC"
+                )
+                rows = cur.fetchall()
+        max_id = max((r[0] for r in rows), default=0)
+        for r in rows:
+            mid, ts, code, name, role_label, text, edited, reply_to, photo, deleted = r
+            text, photo = (text or "").strip(), (photo or "").strip()
+            if (not text and not photo) or (deleted or "").strip():
+                continue
+            msgs.append({
+                "id": int(mid), "row": int(mid), "t": (ts or "").strip(), "code": norm_code(code or ""),
+                "name": (name or "").strip() or "сотрудник",
+                "role": labels.get((role_label or "").strip().lower(), ""),
+                "text": text, "edited": (edited or "").strip(),
+                "reply": _int(reply_to, 0), "photo": photo,
+            })
+        msgs = msgs[-CHAT_KEEP:]
+        for m in msgs:
+            _chat_bump(m)
+        _chat.update(loaded=True, msgs=msgs, next=max_id + 1)
+        log.info("Чат: загружено из PostgreSQL (%d сообщений, next=%d)", len(msgs), max_id + 1)
+        return
     values = _chat_ws().get_all_values()
     for i, v in enumerate(values[1:], start=2):
         v = list(v) + [""] * 9
@@ -539,6 +575,32 @@ def chat_send(text: str, me: dict, code: str, reply: int = 0, photo: str = "") -
     text = _clean(text, empty_ok=bool(photo))
     now = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m.%Y %H:%M")
     name = me["name"] or "сотрудник"
+    if _pg_chat_on():
+        import db
+        with _chat_lock:
+            _chat_load()
+            rm = next((m for m in _chat["msgs"] if reply and m["id"] == reply and not m.get("deleted")), None)
+            replied = rm["code"] if rm else None
+            reply_id = rm["id"] if rm else 0
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO chat_messages (ts, code, name, role, message, edited, reply_to, photo, deleted) "
+                    "VALUES (%s, %s, %s, %s, %s, '', %s, %s, '') RETURNING id",
+                    (now, code, name, ROLE_LABELS[me["role"]], text, str(reply_id) if reply_id else "", photo),
+                )
+                new_id = int(cur.fetchone()[0])
+            c.commit()
+        with _chat_lock:
+            m = {"id": new_id, "row": new_id, "t": now, "code": code, "name": name, "role": me["role"], "text": text,
+                 "edited": "", "reply": reply_id, "photo": photo}
+            _chat["msgs"].append(m)
+            del _chat["msgs"][:-CHAT_KEEP]
+            _chat["next"] = max(_chat["next"], new_id + 1)
+            _chat_bump(m)
+        threading.Thread(target=_chat_push, args=(name, text, photo, code, replied), daemon=True).start()
+        return {"ok": True, "id": new_id}
+
     with _chat_lock:
         _chat_load()
         # RAW: таблица сохраняет текст как есть, «=2+2» или «+7…» не превратятся в формулу
@@ -594,6 +656,17 @@ def chat_edit(msg_id: int, text: str, code: str) -> dict:
         now = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m.%Y %H:%M")
         m.update(text=text, edited=now)
         _chat_bump(m)
+
+    if _pg_chat_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "UPDATE chat_messages SET message=%s, edited=%s WHERE id=%s",
+                    (text, now, msg_id),
+                )
+            c.commit()
+        return {"ok": True}
 
     def write():
         r = m.get("row")
@@ -1024,6 +1097,22 @@ def chat_delete(msg_id: int, code: str, is_admin: bool, who: str) -> dict:
         photo = m.get("photo")
         m.update(deleted=True, text="", photo="")
         _chat_bump(m)
+
+    if _pg_chat_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "UPDATE chat_messages SET message='', photo='', deleted=%s WHERE id=%s",
+                    (mark, msg_id),
+                )
+            c.commit()
+        if photo and re.fullmatch(r"[A-Za-z0-9_-]{20,40}\.(jpg|png|webp)", photo):
+            try:
+                (photo_dir() / photo).unlink()
+            except OSError:
+                pass
+        return {"ok": True}
 
     def write():
         r = m.get("row")
