@@ -70,6 +70,65 @@ def sync_once() -> dict:
     return {"ok": fail == 0, "tabs_ok": ok, "tabs_fail": fail, "last_at": ts}
 
 
+def sync_sqlite_to_pg() -> dict:
+    """Зеркалирует все таблицы из локального /app/data/messages.sqlite3 в PostgreSQL (идемпотентно)."""
+    import sqlite3
+    from pathlib import Path
+    if not db.enabled():
+        return {"ok": False, "error": "DATABASE_URL не задан"}
+    sqlite_path = Path("data/messages.sqlite3")
+    if not sqlite_path.exists():
+        return {"ok": False, "error": f"{sqlite_path} не найден"}
+    sconn = sqlite3.connect(str(sqlite_path))
+    try:
+        def rows_of(sql):
+            try:
+                return sconn.execute(sql).fetchall()
+            except sqlite3.OperationalError:
+                return []
+
+        dm_rows = rows_of("SELECT id, t, a, b, text, photo, reply, edited, deleted, rev FROM dm")
+        dm_read = rows_of("SELECT code, peer, last FROM dm_read")
+        meta = rows_of("SELECT k, v FROM meta")
+        chat_read = rows_of("SELECT code, last FROM chat_read")
+        feed = rows_of("SELECT id, t, ts, kind, no, channel, title, body FROM feed")
+        feed_seen = rows_of("SELECT no, state FROM feed_seen")
+        feed_read = rows_of("SELECT code, last FROM feed_read")
+        admins = rows_of("SELECT code, by, t FROM app_admins")
+    finally:
+        sconn.close()
+
+    with db.conn() as c:
+        with c.cursor() as cur:
+            for tbl in ("dm", "dm_read", "dm_meta", "chat_read", "feed", "feed_seen", "feed_read", "app_admins"):
+                cur.execute(f"DELETE FROM {tbl}")
+            if dm_rows:
+                cur.executemany(
+                    "INSERT INTO dm (id, t, a, b, text, photo, reply, edited, deleted, rev) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    dm_rows,
+                )
+            if dm_read:
+                cur.executemany("INSERT INTO dm_read (code, peer, last_id) VALUES (%s,%s,%s)", dm_read)
+            if meta:
+                cur.executemany("INSERT INTO dm_meta (k, v) VALUES (%s,%s)", meta)
+            if chat_read:
+                cur.executemany("INSERT INTO chat_read (code, last_id) VALUES (%s,%s)", chat_read)
+            if feed:
+                cur.executemany(
+                    "INSERT INTO feed (id, t, ts, kind, no, channel, title, body) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                    feed,
+                )
+            if feed_seen:
+                cur.executemany("INSERT INTO feed_seen (no, state) VALUES (%s,%s)", feed_seen)
+            if feed_read:
+                cur.executemany("INSERT INTO feed_read (code, last_id) VALUES (%s,%s)", feed_read)
+            if admins:
+                cur.executemany("INSERT INTO app_admins (code, by_who, t) VALUES (%s,%s,%s)", admins)
+        c.commit()
+    log.info("PostgreSQL sqlite-sync: dm=%d, feed=%d, admins=%d", len(dm_rows), len(feed), len(admins))
+    return {"ok": True, "dm": len(dm_rows), "feed": len(feed), "admins": len(admins)}
+
+
 def _loop() -> None:
     try:
         db.init_schema()
@@ -80,8 +139,12 @@ def _loop() -> None:
             _state.update(ok=False, last_error=str(e)[:200])
         log.exception("PostgreSQL: не удалось инициализировать схему")
     interval = _interval_sec()
-    time.sleep(90)  # даём боту спокойно прогреть кэш таблиц после старта
+    time.sleep(15)  # быстро делаем первую синхронизацию после старта
     while True:
+        try:
+            sync_sqlite_to_pg()
+        except Exception:
+            log.exception("PostgreSQL sqlite-sync: сбой")
         try:
             sync_once()
         except Exception as e:

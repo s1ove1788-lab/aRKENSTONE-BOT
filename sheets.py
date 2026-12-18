@@ -135,6 +135,17 @@ class _CachedSheet:
             if self._ttl > 0 and age < MAX_STALE:
                 self._refresh_bg()
                 return [list(r) for r in self._vals]
+        # При обычном холодном чтении сначала пробуем PostgreSQL (sheet_snapshots); Google — резерв при сбое или пустом снимке.
+        if not fresh and _pg_on():
+            try:
+                import db
+                pg_vals = db.snapshot_get(self._ws.title)
+                if pg_vals:
+                    with self._lock:
+                        self._vals, self._t = pg_vals, time.time()
+                    return [list(r) for r in pg_vals]
+            except Exception as e:
+                log.warning("PostgreSQL snapshot «%s» недоступен (%s) — читаю резерв Google Таблиц", self._ws.title, e)
         try:
             if fresh:
                 with self._lock:
@@ -142,6 +153,10 @@ class _CachedSheet:
                     vals = self._ws.get_all_values()
                     if gen == self._gen:
                         self._vals, self._t = vals, time.time()
+                if _pg_on():
+                    import db
+                    title = self._ws.title
+                    _mirror_async(lambda: db.snapshot_set(title, vals), f"snapshot:{title}")
                 return [list(r) for r in vals]
             self._fetch()
         except gspread.exceptions.APIError as e:

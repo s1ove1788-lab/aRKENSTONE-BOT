@@ -159,6 +159,66 @@ CREATE TABLE IF NOT EXISTS sync_log (
     details     TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Таблицы из локального messages.sqlite3 (личные сообщения, лента уведомлений, права админов)
+CREATE TABLE IF NOT EXISTS dm (
+    id          BIGINT PRIMARY KEY,
+    t           TEXT NOT NULL DEFAULT '',
+    a           TEXT NOT NULL DEFAULT '',
+    b           TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL DEFAULT '',
+    photo       TEXT NOT NULL DEFAULT '',
+    reply       INTEGER NOT NULL DEFAULT 0,
+    edited      TEXT NOT NULL DEFAULT '',
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    rev         INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_dm_ab ON dm(a, b);
+CREATE INDEX IF NOT EXISTS idx_dm_rev ON dm(rev);
+
+CREATE TABLE IF NOT EXISTS dm_read (
+    code        TEXT NOT NULL,
+    peer        TEXT NOT NULL,
+    last_id     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (code, peer)
+);
+
+CREATE TABLE IF NOT EXISTS dm_meta (
+    k           TEXT PRIMARY KEY,
+    v           TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS chat_read (
+    code        TEXT PRIMARY KEY,
+    last_id     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS feed (
+    id          BIGINT PRIMARY KEY,
+    t           TEXT NOT NULL DEFAULT '',
+    ts          DOUBLE PRECISION NOT NULL DEFAULT 0,
+    kind        TEXT NOT NULL DEFAULT '',
+    no          TEXT NOT NULL DEFAULT '',
+    channel     TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS feed_seen (
+    no          TEXT PRIMARY KEY,
+    state       TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS feed_read (
+    code        TEXT PRIMARY KEY,
+    last_id     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS app_admins (
+    code        TEXT PRIMARY KEY,
+    by_who      TEXT NOT NULL DEFAULT '',
+    t           TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -169,6 +229,33 @@ def init_schema() -> None:
             cur.execute(SCHEMA_SQL)
         c.commit()
     log.info("PostgreSQL: схема инициализирована")
+
+
+def snapshot_get(tab_name: str) -> list:
+    """Возвращает строки листа из PostgreSQL (sheet_snapshots), отсортированные по row_num."""
+    import json
+    with conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                "SELECT row_data FROM sheet_snapshots WHERE tab_name = %s ORDER BY row_num ASC",
+                (tab_name,),
+            )
+            return [r[0] if isinstance(r[0], list) else json.loads(r[0]) for r in cur.fetchall()]
+
+
+def snapshot_set(tab_name: str, values: list) -> None:
+    """Сохраняет снимок листа в PostgreSQL (sheet_snapshots)."""
+    import json
+    data = [(tab_name, i, json.dumps(r, ensure_ascii=False)) for i, r in enumerate(values, start=1)]
+    with conn() as c:
+        with c.cursor() as cur:
+            cur.execute("DELETE FROM sheet_snapshots WHERE tab_name = %s", (tab_name,))
+            if data:
+                cur.executemany(
+                    "INSERT INTO sheet_snapshots (tab_name, row_num, row_data) VALUES (%s, %s, %s::jsonb)",
+                    data,
+                )
+        c.commit()
 
 
 def healthcheck() -> dict:
