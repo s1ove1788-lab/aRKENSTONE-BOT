@@ -39,7 +39,7 @@ def sync_once() -> dict:
         return {"ok": False, "error": "DATABASE_URL не задан"}
     import config
     # Модули, которые уже работают напрямую с PostgreSQL (не перезаписывать из Google Таблиц)
-    SKIP_TABS = {"Чат", config.SETTINGS_TAB, config.USERS_TAB, config.GROUPS_TAB, config.RETURNS_TAB}
+    SKIP_TABS = {"Чат", config.SETTINGS_TAB, config.USERS_TAB, config.GROUPS_TAB, config.RETURNS_TAB, config.REVISION_TAB}
     ok, fail = 0, 0
     worksheets = sheets.get_book().worksheets()
     for ws in worksheets:

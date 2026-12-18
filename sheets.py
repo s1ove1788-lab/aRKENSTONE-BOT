@@ -839,7 +839,24 @@ def _revision_ws():
 
 
 def _revision_rows(fresh: bool = False) -> list:
-    """Все строки ревизий как список словарей (ключи — заголовки), плюс номер строки в таблице."""
+    """Все строки ревизий как список словарей (PostgreSQL при DATABASE_URL, иначе Google Таблица)."""
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, rev_id, started, started_by, area, area_label, item_key, "
+                    "name, unit, system_qty, counted, counted_by, counted_at, sent, sent_by "
+                    "FROM revisions ORDER BY id ASC"
+                )
+                rows = cur.fetchall()
+        return [
+            {"row": int(r[0]), "id": r[1], "started": r[2], "started_by": r[3],
+             "area": r[4], "area_label": r[5], "key": r[6], "name": r[7],
+             "unit": r[8], "system_qty": r[9], "counted": r[10],
+             "counted_by": r[11], "counted_at": r[12], "sent": r[13], "sent_by": r[14]}
+            for r in rows
+        ]
     values = _revision_ws().get_all_values(fresh=fresh)
     out = []
     for i, v in enumerate(values[1:], start=2):
@@ -869,7 +886,21 @@ def revision_start(revision_id: str, who: str, items: list) -> None:
     """Начинает новую ревизию: по одной строке на каждую позицию с остатком по системе, факт пока пуст."""
     stamp = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
     rows = [[revision_id, stamp, who, it["area"], it["area_label"], it["key"], it["name"], it["unit"],
-            it["qty"], "", "", "", "", ""] for it in items]
+            str(it["qty"]), "", "", "", "", ""] for it in items]
+    if _pg_on():
+        if rows:
+            import db
+            with db.conn() as c:
+                with c.cursor() as cur:
+                    cur.executemany(
+                        "INSERT INTO revisions (rev_id, started, started_by, area, area_label, item_key, "
+                        "name, unit, system_qty, counted, counted_by, counted_at, sent, sent_by) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        [tuple(r) for r in rows],
+                    )
+                c.commit()
+            _mirror_async(lambda: _revision_ws().append_rows(rows, value_input_option="RAW"), f"rev_start:{revision_id}")
+        return
     if rows:
         _revision_ws().append_rows(rows, value_input_option="RAW")
     _invalidate()
@@ -881,8 +912,43 @@ def revision_get(revision_id: str) -> list:
 
 def revision_save_counts(revision_id: str, area: str, entries: list, who: str) -> int:
     """entries: [{'key', 'counted'}] — вписывает факт по позициям площадки area этой ревизии. Возвращает, сколько записал."""
-    rows = {r["key"]: r["row"] for r in _revision_rows(fresh=True) if r["id"] == revision_id and r["area"] == area}
     stamp = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
+    if _pg_on():
+        import db
+        parsed = [(logic.fmt_qty(e["counted"]), who, stamp, revision_id, area, str(e.get("key"))) for e in entries if e.get("key") is not None]
+        if not parsed:
+            return 0
+        with db.conn() as c:
+            with c.cursor() as cur:
+                n = 0
+                for val, by, at, rid, ar, key in parsed:
+                    cur.execute(
+                        "UPDATE revisions SET counted=%s, counted_by=%s, counted_at=%s "
+                        "WHERE rev_id=%s AND area=%s AND item_key=%s",
+                        (val, by, at, rid, ar, key),
+                    )
+                    n += cur.rowcount
+            c.commit()
+        if n:
+            def _mirror():
+                ws = _revision_ws()
+                vals = ws.get_all_values()
+                rmap = {
+                    (v[_REV_COLS["Ревизия"]].strip(), v[_REV_COLS["Площадка"]].strip(), v[_REV_COLS["Ключ"]].strip()): i
+                    for i, v in enumerate(vals[1:], start=2)
+                    if len(v) > _REV_COLS["Ключ"]
+                }
+                upd = []
+                for val, by, at, rid, ar, key in parsed:
+                    r = rmap.get((rid, ar, key))
+                    if r:
+                        upd.append({"range": f"{_col_letter(_REV_COLS['Факт'])}{r}:{_col_letter(_REV_COLS['Когда'])}{r}",
+                                    "values": [[val, by, at]]})
+                if upd:
+                    ws.batch_update(upd, value_input_option="RAW")
+            _mirror_async(_mirror, f"rev_counts:{revision_id}:{area}")
+        return n
+    rows = {r["key"]: r["row"] for r in _revision_rows(fresh=True) if r["id"] == revision_id and r["area"] == area}
     updates = []
     n = 0
     for e in entries:
@@ -900,10 +966,31 @@ def revision_save_counts(revision_id: str, area: str, entries: list, who: str) -
 
 def revision_send(revision_id: str, who: str) -> int:
     """Отмечает ревизию отправленной ген. директору. Возвращает число строк."""
+    stamp = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("UPDATE revisions SET sent=%s, sent_by=%s WHERE rev_id=%s", (stamp, who, revision_id))
+                n = cur.rowcount
+            c.commit()
+        if n:
+            def _mirror():
+                ws = _revision_ws()
+                vals = ws.get_all_values()
+                upd = [
+                    {"range": f"{_col_letter(_REV_COLS['Отправлена'])}{i}:{_col_letter(_REV_COLS['Отправил'])}{i}",
+                     "values": [[stamp, who]]}
+                    for i, v in enumerate(vals[1:], start=2)
+                    if len(v) > _REV_COLS["Ревизия"] and v[_REV_COLS["Ревизия"]].strip() == revision_id
+                ]
+                if upd:
+                    ws.batch_update(upd, value_input_option="RAW")
+            _mirror_async(_mirror, f"rev_send:{revision_id}")
+        return n
     rows = [r["row"] for r in _revision_rows(fresh=True) if r["id"] == revision_id]
     if not rows:
         return 0
-    stamp = datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
     updates = [{"range": f"{_col_letter(_REV_COLS['Отправлена'])}{r}:{_col_letter(_REV_COLS['Отправил'])}{r}",
                "values": [[stamp, who]]} for r in rows]
     _revision_ws().batch_update(updates, value_input_option="RAW")
