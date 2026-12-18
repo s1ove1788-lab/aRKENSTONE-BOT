@@ -413,7 +413,8 @@ def _load_orders_from_pg() -> list:
 
 
 def read_orders(force: bool = False) -> list:
-    """Заказы. Без force — из памяти сразу; при 429 от Google — резервное чтение из PostgreSQL."""
+    """Заказы. Приоритет: память -> PostgreSQL (основной источник) -> Google Таблица (резервный).
+    С force=True читает свежую Google Таблицу (перед записью) и обновляет зеркало в PostgreSQL."""
     now = time.time()
     _orders_bg["used"] = now
     if not force and _cache["rows"] is not None:
@@ -423,16 +424,29 @@ def read_orders(force: bool = False) -> list:
             _orders_refresh_bg()
             return _cache["rows"]
     gen = _orders_bg["gen"]
+    # При обычном чтении основным источником является PostgreSQL; Google Таблица — резерв при сбое или пустой БД.
+    if not force and _pg_on():
+        try:
+            pg_rows = _load_orders_from_pg()
+            if pg_rows:
+                if gen == _orders_bg["gen"]:
+                    _cache.update(t=time.time(), rows=pg_rows)
+                return pg_rows
+        except Exception as e:
+            log.warning("PostgreSQL недоступен для чтения заказов (%s) — переключаюсь на резерв Google Таблиц", e)
     try:
         values = orders_ws().get_all_values()
     except gspread.exceptions.APIError as e:
         code = getattr(getattr(e, "response", None), "status_code", None)
         if code == 429 or "429" in str(e):
             if not force:
-                pg_rows = _load_orders_from_pg()
-                if pg_rows:
-                    log.warning("Google 429: заказы прочитаны из резервной базы PostgreSQL (%d шт.)", len(pg_rows))
-                    return pg_rows
+                try:
+                    pg_rows = _load_orders_from_pg()
+                    if pg_rows:
+                        log.warning("Google 429: заказы прочитаны из PostgreSQL (%d шт.)", len(pg_rows))
+                        return pg_rows
+                except Exception:
+                    pass
             raise
         # лист переименовали или переставили, пока бот работал — забываем запомненные листы и находим заново
         _tabs.clear()
