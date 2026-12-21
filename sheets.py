@@ -903,52 +903,96 @@ def delete_site_request(order_no: str) -> bool:
 
 
 _EDITABLE_FIELDS = {"size", "color", "qty", "ship", "delivery", "phone", "address", "client", "comment", "channel", "status"}
+_PG_ORDER_COL = {
+    "size": "size", "color": "color", "qty": "qty", "ship": "ship_date",
+    "delivery": "delivery_date", "phone": "phone", "address": "address",
+    "client": "client_name", "comment": "comment", "channel": "channel", "status": "status",
+}
 
 
-@_locked
 def update_order(order_no: str, fields: dict) -> bool:
-    """Обновляет указанные поля заказа в Google Таблице и сразу обновляет зеркало в PostgreSQL."""
-    rows = read_orders(force=True)
-    target = next((r for r in rows if r["order_no"] == order_no), None)
-    if not target:
-        return False
-    lay = layout()
-    row_idx = target["row"]
-    updates = []
+    """Обновляет заказ: сначала в PostgreSQL (основной), затем фоном дублирует в Google Таблицу."""
+    clean = {}
     for k, v in (fields or {}).items():
-        if k not in _EDITABLE_FIELDS or k not in lay:
+        if k not in _EDITABLE_FIELDS:
             continue
         if k == "qty":
             try:
-                val = max(1, int(float(str(v).replace(",", "."))))
+                clean[k] = max(1, int(float(str(v).replace(",", "."))))
             except ValueError:
                 continue
         else:
-            val = str(v if v is not None else "").strip()
-        updates.append({"range": f"{_col_letter(lay[k])}{row_idx}", "values": [[val]]})
-    if not updates:
+            clean[k] = str(v if v is not None else "").strip()
+    if not clean:
         return False
-    orders_ws().batch_update(updates, value_input_option="RAW")
-    _colored.pop(row_idx, None)
+
+    def _sheet_write():
+        with write_lock:
+            rows = read_orders(force=True)
+            target = next((r for r in rows if r["order_no"] == order_no), None)
+            if not target:
+                return
+            lay = layout()
+            upd = [{"range": f"{_col_letter(lay[k])}{target['row']}", "values": [[val]]}
+                   for k, val in clean.items() if k in lay]
+            if upd:
+                orders_ws().batch_update(upd, value_input_option="RAW")
+                _colored.pop(target["row"], None)
+                safe_sync_colors()
+
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT id, raw_json FROM orders WHERE order_no = %s LIMIT 1", (order_no,))
+                row = cur.fetchone()
+                if not row:
+                    return False
+                oid, raw = row[0], (row[1] if isinstance(row[1], dict) else json.loads(row[1]))
+                raw.update(clean)
+                sets = [f"{_PG_ORDER_COL[k]} = %s" for k in clean if k in _PG_ORDER_COL]
+                params = [clean[k] for k in clean if k in _PG_ORDER_COL]
+                sets.append("raw_json = %s::jsonb")
+                params.append(json.dumps(raw, ensure_ascii=False))
+                sets.append("updated_at = NOW()")
+                params.append(oid)
+                cur.execute(f"UPDATE orders SET {', '.join(sets)} WHERE id = %s", params)
+            c.commit()
+        _invalidate()
+        _mirror_async(_sheet_write, f"update_order:{order_no}")
+        return True
+
+    _sheet_write()
     _invalidate()
-    fresh_rows = read_orders(force=True)
-    _mirror_orders_to_pg(fresh_rows)
-    safe_sync_colors()
     return True
 
 
-@_locked
 def delete_order(order_no: str) -> bool:
-    """Удаляет строку заказа из Google Таблицы и сразу обновляет зеркало в PostgreSQL."""
-    rows = read_orders(force=True)
-    target = next((r for r in rows if r["order_no"] == order_no), None)
-    if not target:
-        return False
-    orders_ws().delete_rows(target["row"])
-    _colored.clear()
+    """Удаляет заказ: сначала из PostgreSQL (основной), затем фоном дублирует удаление в Google Таблицу."""
+    def _sheet_write():
+        with write_lock:
+            rows = read_orders(force=True)
+            target = next((r for r in rows if r["order_no"] == order_no), None)
+            if not target:
+                return
+            orders_ws().delete_rows(target["row"])
+            _colored.clear()
+
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM orders WHERE order_no = %s", (order_no,))
+                deleted = cur.rowcount > 0
+            c.commit()
+        if not deleted:
+            return False
+        _invalidate()
+        _mirror_async(_sheet_write, f"delete_order:{order_no}")
+        return True
+
+    _sheet_write()
     _invalidate()
-    fresh_rows = read_orders(force=True)
-    _mirror_orders_to_pg(fresh_rows)
     return True
 
 
