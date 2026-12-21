@@ -11,7 +11,7 @@ import requests
 import config
 import logic
 import sheets
-from pdf_parser import Order, COLOR_CODES, parse_article
+from pdf_parser import Order, COLOR_CODES, parse_article, parse_podstolie
 
 log = logging.getLogger("orders-bot")
 BASE = "https://api.partner.market.yandex.ru"
@@ -291,13 +291,14 @@ def to_table_order(o: dict, shipment: str = "", phone: str = ""):
         return None  # несколько разных позиций — вручную
     art = items[0].get("offerId") or items[0].get("shopSku") or ""
     a = parse_article(art)
-    if not a:
+    pod = None if a else parse_podstolie(art)
+    if not a and not pod:
         return None
     d = o.get("delivery") or {}
     dates = d.get("dates") or {}
     common = dict(
-        size=f"{a['width']}×{a['legs']}",
-        color=COLOR_CODES.get(a["color_code"], ""),
+        size=f"{a['width']}×{a['legs']}" if a else pod["label"],
+        color=COLOR_CODES.get((a or pod)["color_code"], "Чёрный" if pod else ""),
         order_no=str(o.get("id")),
         article=art,
         qty=int(items[0].get("count", 1) or 1),

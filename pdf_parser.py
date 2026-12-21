@@ -39,6 +39,45 @@ COLOR_CODES = {
 ARTICLE_RE = re.compile(r"\b[A-Za-zА-Яа-я0-9]{1,4}\.(\d{1,3})\.(\d{2,3})(?:\.(\d{2,3}))?\.(\d{2})\b")
 
 
+# Подстолья: ПУ140.80.75.Р, ПУ140х80х75T, ПУ118х57х74 (допускаются х/x/×/., Т/T, Р/P)
+PODSTOLIE_RE = re.compile(
+    r"\bПУ[\s.\-]?(\d{2,3})[\s.xх×\-](\d{2,3})[\s.xх×\-](\d{2,3})(?:[\s.\-]?([РРТТPpTt]))?(?![A-Za-zА-Яа-я0-9])",
+    re.IGNORECASE,
+)
+
+_PODSTOLIE_VARIANTS = {
+    "Р": "сборное",
+    "P": "сборное",
+    "Т": "трапеция",
+    "T": "трапеция",
+}
+
+
+def parse_podstolie(text: str):
+    """-> {'article', 'kind': 'podstolie', 'length', 'width', 'height', 'size', 'variant', 'label', 'color_code'} или None."""
+    m = PODSTOLIE_RE.search(text or "")
+    if not m:
+        return None
+    l_cm, w_cm, h_cm = m.group(1), m.group(2), m.group(3)
+    suffix = (m.group(4) or "").upper()
+    variant = _PODSTOLIE_VARIANTS.get(suffix, "")
+    if not variant and (l_cm, w_cm, h_cm) == ("118", "57", "74"):
+        variant = "Loft"
+    size = f"{l_cm}×{w_cm}×{h_cm}"
+    label = f"Подстолье {variant} {size}".replace("  ", " ").strip()
+    return {
+        "article": m.group(0).strip(),
+        "kind": "podstolie",
+        "length": l_cm,
+        "width": w_cm,
+        "height": h_cm,
+        "size": size,
+        "variant": variant,
+        "label": label,
+        "color_code": "04",
+    }
+
+
 def parse_article(text: str):
     """-> {'article', 'legs', 'width', 'color_code'} или None."""
     m = ARTICLE_RE.search(text or "")
@@ -85,8 +124,14 @@ def _parse_row(cells) -> Order | None:
 
     order_cell = str(cells[5] or "")
     article_m = ARTICLE_RE.search(order_cell)
+    pod_info = None if article_m else parse_podstolie(order_cell)
     # номер заказа ищем в тексте ячейки, убрав из неё артикул
-    order_text = order_cell.replace(article_m.group(0), " ") if article_m else order_cell
+    if article_m:
+        order_text = order_cell.replace(article_m.group(0), " ")
+    elif pod_info:
+        order_text = order_cell.replace(pod_info["article"], " ")
+    else:
+        order_text = order_cell
     order_m = ORDER_RE.search(order_text)
     if not order_m:
         return None  # шапка таблицы, пустая строка и т.п.
@@ -99,6 +144,10 @@ def _parse_row(cells) -> Order | None:
         height, width, color_code = article_m.group(1), article_m.group(2), article_m.group(4)
         size = f"{width}×{height}"
         color = COLOR_CODES.get(color_code, "")
+    elif pod_info:
+        article = pod_info["article"]
+        size = pod_info["label"]
+        color = COLOR_CODES.get(pod_info["color_code"], "Чёрный")
     if not color:
         # запасной вариант: цвет словом из 5-й колонки
         txt = _clean(cells[4]).upper()

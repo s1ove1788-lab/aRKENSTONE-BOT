@@ -219,6 +219,16 @@ CREATE TABLE IF NOT EXISTS app_admins (
     by_who      TEXT NOT NULL DEFAULT '',
     t           TEXT NOT NULL DEFAULT ''
 );
+
+-- Заготовка под будущие нормы расхода деталей на подстолья (пока пустая)
+CREATE TABLE IF NOT EXISTS podstolya_bom (
+    article     TEXT NOT NULL,
+    part_name   TEXT NOT NULL,
+    qty         DOUBLE PRECISION NOT NULL DEFAULT 0,
+    unit        TEXT NOT NULL DEFAULT 'шт.',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (article, part_name)
+);
 """
 
 

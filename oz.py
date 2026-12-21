@@ -13,7 +13,7 @@ import requests
 import config
 import logic
 import sheets
-from pdf_parser import COLOR_CODES, Order, parse_article
+from pdf_parser import COLOR_CODES, Order, parse_article, parse_podstolie
 from zoneinfo import ZoneInfo
 
 log = logging.getLogger("orders-bot")
@@ -224,10 +224,10 @@ def to_table_orders(p: dict) -> list:
     ПЭК: канал «ОЗ ПЭК», тип «пэк», номер отгрузки = трек ПЭК, адрес менеджер вписывает сам.
     Город (своя доставка): канал «ОЗ», тип «город», адрес и телефон покупателя берём у Озона.
     Пустой список — если автоматически добавлять нельзя (незнакомый артикул)."""
-    beds = []  # (артикул, разобранный артикул)
+    beds = []  # (артикул, разобранный артикул, кол-во)
     for it in p.get("products") or []:
         art = it.get("offer_id") or ""
-        a = parse_article(art)
+        a = parse_article(art) or parse_podstolie(art)
         if not a:
             return []
         beds.append((art, a, max(1, int(it.get("quantity") or 1))))
@@ -250,7 +250,8 @@ def to_table_orders(p: dict) -> list:
         rows.append(Order(
             kind="пэк" if pek else "город", channel="ОЗ ПЭК" if pek else "ОЗ",
             ship_date=ship_text, delivery_date=delivery,
-            size=f"{a['width']}×{a['legs']}", color=COLOR_CODES.get(a["color_code"], ""),
+            size=a["label"] if a.get("kind") == "podstolie" else f"{a['width']}×{a['legs']}",
+            color=COLOR_CODES.get(a["color_code"], ""),
             order_no=pn if i == 0 else f"{pn}#{i + 1}", article=art,
             shipment_or_phone=phone, address=address, qty=count))
     return rows

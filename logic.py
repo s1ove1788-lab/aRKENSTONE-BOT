@@ -18,7 +18,7 @@ _SINGLE = re.compile(r"(\d{1,2})\s*[.\s]\s*([а-яё]{3,})", re.I)
 RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 
 import config
-from pdf_parser import parse_article
+from pdf_parser import parse_article, parse_podstolie
 
 CITY_CHANNELS = {"ЯМ ГОРОД", "WB ГОРОД", "ОЗ"}
 
@@ -499,12 +499,15 @@ def ship_text(today: date, plan: dict, shipped: dict, results=None) -> str:
 
 
 def article_name(article: str, fallback: str = "") -> str:
-    """'01.35.140.200.04' -> '140/35 чёрная' (ширина/высота ножек и цвет из артикула)."""
+    """'01.35.140.200.04' -> '140/35 чёрная'; 'ПУ140.80.75.Р' -> 'Подстолье сборное 140×80×75'."""
     a = parse_article(article)
-    if not a:
-        return fallback or article or "товар"
-    color = {"04": "чёрная", "06": "белая"}.get(a["color_code"], a["color_code"])
-    return f"{a['width']}/{a['legs']} {color}"
+    if a:
+        color = {"04": "чёрная", "06": "белая"}.get(a["color_code"], a["color_code"])
+        return f"{a['width']}/{a['legs']} {color}"
+    pod = parse_podstolie(article)
+    if pod:
+        return pod["label"]
+    return fallback or article or "товар"
 
 
 def parse_frames(text: str, widths: list) -> list:
