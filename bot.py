@@ -1623,11 +1623,25 @@ def main() -> None:
     if not config.MANAGER_IDS:
         log.warning("MANAGER_IDS пуст: никто не сможет стать менеджером и загружать PDF. "
                     "Напишите боту /id и впишите свой ID в настройки.")
+    def refresh_orders_now() -> dict:
+        started = []
+        if config.OZ_CLIENT_ID and config.OZ_API_KEY and config.OZ_WATCH:
+            oz_state["last"] = time.time()
+            _run_async(_oz_busy, ozon_check)
+            started.append("Ozon")
+        if config.YM_TOKEN and config.YM_WATCH:
+            ym_state["last"] = time.time()
+            _run_async(_ym_busy, market_check)
+            started.append("Яндекс Маркет")
+        rows = sheets.read_orders(force=True)
+        return {"ok": True, "started": started, "total": len(rows)}
+
     try:  # веб-сервер: приложение для сотрудников + навык Алисы
         import webapp
         webapp.start(deliver=deliver_orders, move=move_orders, notify=notify_managers, shipped=mark_shipped,
                      stock=stock_change, frames=frames_apply, inv_apply=inv_apply, inv_create=inv_create,
-                     returns=return_apply, pdf=process_pdf, shipped_done=shipped_done)
+                     returns=return_apply, pdf=process_pdf, shipped_done=shipped_done,
+                     refresh_orders=refresh_orders_now)
     except Exception:
         log.exception("Не смог запустить веб-сервер приложения")
     try:  # фоновое зеркалирование таблиц в PostgreSQL (если задан DATABASE_URL)

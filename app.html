@@ -1418,6 +1418,7 @@ function drawManager(d){
       <button class="btn" onclick="stockPage()">📦 Остатки</button></div>
     ${d.site_new ? `<button class="btn big" style="width:100%;margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="siteRequestsPage()">🌐 Заявки с сайта <span class="badge">${d.site_new}</span></button>` : ""}
     <button class="btn main big" style="width:100%;margin-top:8px" onclick="addOrderMenu()">➕ Добавить заказ</button>
+    <button class="btn big" style="width:100%;margin-top:8px" onclick="refreshOrdersNow(this)">🔄 Обновить заказы</button>
     ${d.links.filter(l => !l.hidden).map(l => `<a class="btn" style="margin-top:8px" target="_blank" href="${esc(l.url)}">${esc(l.title)}</a>`).join("")}
     <button class="btn" style="width:100%;margin-top:8px" onclick="staffPage()">👥 Сотрудники · ${d.devices.length}</button>`;
   window._mgr = d;
@@ -1510,10 +1511,15 @@ function obCard(r){
   const i = window._orders.rows.indexOf(r), kind = r.city ? "city" : "ru";
   const [ad, at] = (r.added || "").split(" ");
   const status = r.status && (r.tab === "done" || r.tab === "cancel") ? r.status : OB_ST[kind][r.tab];
-  return `<div class="card tap oc" onclick="orderView(${i})">
+  const isPod = /^подстоль/i.test(r.title || "") || /^пу\s*\d/i.test(r.article || "");
+  const titleText = isPod ? esc(r.title) : `Кровать ${esc(r.title)}`;
+  const lpAttr = (me && me.tabs && me.tabs.includes("manager"))
+    ? ` onmousedown="obLpStart(${i})" ontouchstart="obLpStart(${i})" onmouseup="obLpEnd()" onmouseleave="obLpEnd()" ontouchend="obLpEnd()" ontouchmove="obLpEnd()" ontouchcancel="obLpEnd()" oncontextmenu="return false"`
+    : "";
+  return `<div class="card tap oc" onclick="if(!window._obLpFired)orderView(${i})"${lpAttr}>
     ${plateHtml(r)}
     <div><div class="no">${noLabel(r)}</div>
-      <div class="nm">Кровать ${esc(r.title)}${r.qty > 1 ? ` ×${r.qty}` : ""}</div>
+      <div class="nm">${titleText}${r.qty > 1 ? ` ×${r.qty}` : ""}</div>
       ${r.article ? `<div class="art">${esc(r.article)}</div>` : ""}</div>
     <div class="kv">
       <div>Создан</div><div>${esc(ad || "—")}${at ? `<small>${esc(at)}</small>` : ""}</div>
@@ -1522,6 +1528,77 @@ function obCard(r){
       <div>Статус</div><div><span class="st ${r.tab}" style="margin:0">${esc(status)}</span></div>
       <div>Площадка</div><div>${esc(r.channel || "—")}</div>
     </div></div>`;
+}
+let _obLpT = null;
+window._obLpFired = false;
+function obLpStart(i){
+  obLpEnd();
+  window._obLpFired = false;
+  _obLpT = setTimeout(() => { _obLpT = null; window._obLpFired = true; orderHoldMenu(i); setTimeout(() => { window._obLpFired = false; }, 350); }, 450);
+}
+function obLpEnd(){ if (_obLpT) { clearTimeout(_obLpT); _obLpT = null; } }
+function orderHoldMenu(i){
+  const r = window._orders && window._orders.rows[i]; if (!r) return;
+  try { if (navigator.vibrate) navigator.vibrate(40); } catch(_) {}
+  sheet(`<h3>${noLabel(r)}</h3><div class="muted">${esc(r.title)}${r.qty > 1 ? ` ×${r.qty}` : ""} · ${esc(r.channel || "")}</div>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn main wide" onclick="orderEditForm(${i})">✏️ Изменить</button>
+      <button class="btn wide" style="color:var(--warn)" onclick="orderDeleteConfirm(${i},this)">🗑 Удалить</button>
+      <button class="btn wide" onclick="closeSheet()">Отмена</button>
+    </div>`);
+}
+function orderEditForm(i){
+  const r = window._orders && window._orders.rows[i]; if (!r) return;
+  sheet(`<h3>✏️ Изменить заказ</h3><div class="muted">${noLabel(r)}</div>
+    <label class="l">Размер / наименование</label><input id="oe-size" value="${esc(r.title || "")}">
+    <label class="l">Цвет</label><input id="oe-color" value="${esc(r.color === "black" ? "Чёрный" : r.color === "white" ? "Белый" : (r.color || ""))}">
+    <label class="l">Количество</label><input id="oe-qty" type="number" min="1" max="999" value="${r.qty || 1}">
+    <label class="l">Отгрузка</label><input id="oe-ship" value="${esc(r.ship || "")}">
+    <label class="l">Доставка</label><input id="oe-delivery" value="${esc(r.delivery || "")}">
+    <label class="l">Телефон</label><input id="oe-phone" type="tel" value="${esc(r.phone || "")}">
+    <label class="l">Адрес</label><input id="oe-address" value="${esc(r.address || "")}">
+    <label class="l">Клиент</label><input id="oe-client" value="${esc(r.client || "")}">
+    <label class="l">Комментарий</label><input id="oe-comment" value="${esc(r.comment || "")}">
+    <div class="actions" style="margin-top:10px">
+      <button class="btn" onclick="closeSheet()">Отмена</button>
+      <button class="btn main" onclick="orderEditSave(${i},this)">Сохранить</button>
+    </div>`);
+}
+async function orderEditSave(i, btn){
+  const r = window._orders && window._orders.rows[i]; if (!r) return;
+  const v = id => (document.getElementById(id) || {}).value ?? "";
+  btn.disabled = true;
+  try {
+    await call("/api/manager/order/edit", {order_no: r.order_no, fields: {
+      size: v("oe-size"), color: v("oe-color"), qty: v("oe-qty"),
+      ship: v("oe-ship"), delivery: v("oe-delivery"), phone: v("oe-phone"),
+      address: v("oe-address"), client: v("oe-client"), comment: v("oe-comment")
+    }});
+    closeSheet(); toast("Заказ обновлён");
+    window._orders = await call("/api/manager/orders");
+    obFill();
+  } catch(e) { toast(e.message); btn.disabled = false; }
+}
+async function orderDeleteConfirm(i, btn){
+  const r = window._orders && window._orders.rows[i]; if (!r) return;
+  if (!confirm(`Удалить заказ № ${r.order_no}?`)) return;
+  btn.disabled = true;
+  try {
+    await call("/api/manager/order/delete", {order_no: r.order_no});
+    closeSheet(); toast("Заказ удалён");
+    window._orders = await call("/api/manager/orders");
+    obFill();
+  } catch(e) { toast(e.message); btn.disabled = false; }
+}
+async function refreshOrdersNow(btn){
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "⏳ Обновляю заказы…";
+  try {
+    const r = await call("/api/manager/orders/refresh", {});
+    toast(r.message || "Заказы обновляются");
+    load(true);
+  } catch(e) { toast(e.message); }
+  finally { btn.disabled = false; btn.textContent = old; }
 }
 function obGroups(rows){  // отгрузки по России: площадка + номер отгрузки + дата
   const map = new Map();
@@ -1617,7 +1694,7 @@ function orderView(i){
   const status = r.status && (r.tab === "done" || r.tab === "cancel") ? r.status : OB_ST[kind][r.tab];
   const where = r.city ? r.address : (r.shipment ? `Отгрузка № ${r.shipment}` : "");
   sheet(`<h3>${noLabel(r)}</h3><div class="muted">${esc(r.channel)} · ${esc(status)}</div>
-    <table><tr><td>Кровать</td><td>${esc(r.title)} ×${r.qty}</td></tr>
+    <table><tr><td>${/^подстоль/i.test(r.title || "") || /^пу\s*\d/i.test(r.article || "") ? "Подстолье" : "Кровать"}</td><td>${esc(r.title)} ×${r.qty}</td></tr>
     ${r.article ? `<tr><td>Артикул</td><td>${esc(r.article)}</td></tr>` : ""}
     ${where ? `<tr><td>${r.city ? "Адрес" : "Куда"}</td><td>${esc(where)}</td></tr>` : ""}
     ${r.ship ? `<tr><td>Отгрузка</td><td>${esc(r.ship)}</td></tr>` : ""}
@@ -2484,7 +2561,7 @@ async function feedGo(i){
 function feedView(e){
   const r = e.item, where = r.city ? r.address : (r.shipment ? `Отгрузка № ${r.shipment}` : "");
   sheet(`<h3>№ ${esc(e.no)}</h3><div class="muted">${esc(r.channel)} · ${esc(obStatus(r))}</div>
-    <table><tr><td>Кровать</td><td>${esc(r.title)} ×${r.qty}</td></tr>
+    <table><tr><td>${/^подстоль/i.test(r.title || "") || /^пу\s*\d/i.test(r.article || "") ? "Подстолье" : "Кровать"}</td><td>${esc(r.title)} ×${r.qty}</td></tr>
     ${r.article ? `<tr><td>Артикул</td><td>${esc(r.article)}</td></tr>` : ""}
     ${where ? `<tr><td>${r.city ? "Адрес" : "Куда"}</td><td>${esc(where)}</td></tr>` : ""}
     ${r.ship ? `<tr><td>Отгрузка</td><td>${esc(r.ship)}</td></tr>` : ""}

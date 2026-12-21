@@ -902,6 +902,56 @@ def delete_site_request(order_no: str) -> bool:
     return True
 
 
+_EDITABLE_FIELDS = {"size", "color", "qty", "ship", "delivery", "phone", "address", "client", "comment", "channel", "status"}
+
+
+@_locked
+def update_order(order_no: str, fields: dict) -> bool:
+    """Обновляет указанные поля заказа в Google Таблице и сразу обновляет зеркало в PostgreSQL."""
+    rows = read_orders(force=True)
+    target = next((r for r in rows if r["order_no"] == order_no), None)
+    if not target:
+        return False
+    lay = layout()
+    row_idx = target["row"]
+    updates = []
+    for k, v in (fields or {}).items():
+        if k not in _EDITABLE_FIELDS or k not in lay:
+            continue
+        if k == "qty":
+            try:
+                val = max(1, int(float(str(v).replace(",", "."))))
+            except ValueError:
+                continue
+        else:
+            val = str(v if v is not None else "").strip()
+        updates.append({"range": f"{_col_letter(lay[k])}{row_idx}", "values": [[val]]})
+    if not updates:
+        return False
+    orders_ws().batch_update(updates, value_input_option="RAW")
+    _colored.pop(row_idx, None)
+    _invalidate()
+    fresh_rows = read_orders(force=True)
+    _mirror_orders_to_pg(fresh_rows)
+    safe_sync_colors()
+    return True
+
+
+@_locked
+def delete_order(order_no: str) -> bool:
+    """Удаляет строку заказа из Google Таблицы и сразу обновляет зеркало в PostgreSQL."""
+    rows = read_orders(force=True)
+    target = next((r for r in rows if r["order_no"] == order_no), None)
+    if not target:
+        return False
+    orders_ws().delete_rows(target["row"])
+    _colored.clear()
+    _invalidate()
+    fresh_rows = read_orders(force=True)
+    _mirror_orders_to_pg(fresh_rows)
+    return True
+
+
 # ---------------------------------------------------------- ревизия склада и производства
 REVISION_HEADERS = ["Ревизия", "Начата", "Начал", "Площадка", "Раздел", "Ключ", "Название", "Ед.",
                      "По системе", "Факт", "Внёс", "Когда", "Отправлена", "Отправил"]

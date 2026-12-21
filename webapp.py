@@ -3346,6 +3346,35 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
     if method == "POST" and path == "/api/manager/order/add" and "manager" in tabs:
         return add_manual_order(who, body)
 
+    if method == "POST" and path == "/api/manager/order/edit" and "manager" in tabs:
+        order_no = str(body.get("order_no") or "").strip()
+        if not order_no:
+            return 400, {"error": "Не передан номер заказа"}
+        fields = body.get("fields") if isinstance(body.get("fields"), dict) else body
+        ok = sheets.update_order(order_no, fields)
+        if not ok:
+            return 404, {"error": "Заказ не найден или нечего менять"}
+        return 200, {"ok": True, "message": "Заказ обновлён"}
+
+    if method == "POST" and path == "/api/manager/order/delete" and "manager" in tabs:
+        order_no = str(body.get("order_no") or "").strip()
+        if not order_no:
+            return 400, {"error": "Не передан номер заказа"}
+        ok = sheets.delete_order(order_no)
+        if not ok:
+            return 404, {"error": "Заказ не найден"}
+        return 200, {"ok": True, "message": "Заказ удалён"}
+
+    if method == "POST" and path == "/api/manager/orders/refresh" and "manager" in tabs:
+        fn = _deps.get("refresh_orders")
+        if not fn:
+            rows = sheets.read_orders(force=True)
+            return 200, {"ok": True, "message": f"Обновлено заказов: {len(rows)}"}
+        res = fn()
+        src = " и ".join(res.get("started") or [])
+        msg = f"🔄 Проверка {src} запущена · заказов в базе: {res.get('total', 0)}" if src else f"🔄 Таблица обновлена · заказов: {res.get('total', 0)}"
+        return 200, {"ok": True, "message": msg}
+
     if method == "POST" and path == "/api/manager/site-requests/done" and "manager" in tabs:
         order_no = str(body.get("order_no") or "").strip()
         if not order_no:
