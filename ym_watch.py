@@ -384,8 +384,17 @@ def poll(notify) -> dict:
         sample = format_order(max((o for _, o in current.values()), key=_created))
 
     in_table = sheets.table_order_ids()  # сверка: что есть в Маркете, но ещё не внесено в таблицу
-    fresh = sorted(((oid, cid, o) for oid, (cid, o) in current.items() if oid not in seen and oid not in in_table),
-                   key=lambda x: _created(x[2]))
+    fresh = sorted(
+        (
+            (oid, cid, o)
+            for oid, (cid, o) in current.items()
+            if oid not in in_table and (
+                oid not in seen
+                or any(parse_podstolie((it.get("offerId") or it.get("shopSku") or "")) for it in (o.get("items") or []))
+            )
+        ),
+        key=lambda x: _created(x[2]),
+    )
     added = 0
     if fresh:
         tags, smap = {}, {}

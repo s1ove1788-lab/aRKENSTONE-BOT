@@ -810,6 +810,8 @@ def _rows(items: list) -> list:
             "beds": [logic.item_line(o)], "qty": logic.qty(o), "orders": [o["order_no"]],
             "phone": logic.fmt_phone(o["phone"]),
             "tel": re.sub(r"[^\d+]", "", (o["phone"] or "").split("доб")[0]),
+            "client": o.get("client", ""),
+            "comment": o.get("comment", ""),
         })
     return rows
 
@@ -874,6 +876,66 @@ def _shipped_today(today: date) -> int:
         return 0
 
 
+PODSTOLYA_MODELS = [
+    {"article": "ПУ140.80.75.Р", "name": "Сборное 140×80×75"},
+    {"article": "ПУ140х80х75T",  "name": "Трапеция 140×80×75"},
+    {"article": "ПУ118х57х74",   "name": "Loft 118×57×74"},
+]
+PODSTOLYA_SHOPS = ("weld", "paint", "pack")
+
+
+def podstolya_data() -> dict:
+    """Остатки подстольев по цехам (сварочный, малярный, упаковочный) из PostgreSQL."""
+    by_shop = {sh: {m["article"]: 0 for m in PODSTOLYA_MODELS} for sh in PODSTOLYA_SHOPS}
+    if _pg_chat_on():
+        try:
+            import db
+            with db.conn() as c:
+                with c.cursor() as cur:
+                    cur.execute("SELECT shop, article, qty FROM podstolya_stock")
+                    for shop, art, qty in cur.fetchall():
+                        if shop in by_shop and art in by_shop[shop]:
+                            by_shop[shop][art] = int(qty or 0)
+        except Exception:
+            log.exception("Приложение: подстолья (чтение PostgreSQL)")
+    return {"models": PODSTOLYA_MODELS, **by_shop}
+
+
+def podstolya_change(shop: str, article: str, delta: int) -> dict:
+    if shop not in PODSTOLYA_SHOPS:
+        raise ValueError("Неизвестный цех")
+    if article not in {m["article"] for m in PODSTOLYA_MODELS}:
+        raise ValueError("Неизвестная модель подстолья")
+    if not _pg_chat_on():
+        raise ValueError("База PostgreSQL не подключена")
+    import db
+    with db.conn() as c:
+        with c.cursor() as cur:
+            cur.execute("SELECT qty FROM podstolya_stock WHERE shop=%s AND article=%s", (shop, article))
+            r = cur.fetchone()
+            before = int(r[0]) if r else 0
+            after = max(0, before + delta)
+            cur.execute(
+                "INSERT INTO podstolya_stock (shop, article, qty, updated_at) VALUES (%s,%s,%s,NOW()) "
+                "ON CONFLICT (shop, article) DO UPDATE SET qty=EXCLUDED.qty, updated_at=NOW()",
+                (shop, article, after),
+            )
+            # При добавлении в малярный цех автоматически списываем со сваренных (если там есть)
+            if shop == "paint" and delta > 0:
+                cur.execute("SELECT qty FROM podstolya_stock WHERE shop='weld' AND article=%s", (article,))
+                wr = cur.fetchone()
+                w_before = int(wr[0]) if wr else 0
+                w_after = max(0, w_before - delta)
+                cur.execute(
+                    "INSERT INTO podstolya_stock (shop, article, qty, updated_at) VALUES ('weld',%s,%s,NOW()) "
+                    "ON CONFLICT (shop, article) DO UPDATE SET qty=EXCLUDED.qty, updated_at=NOW()",
+                    (article, w_after),
+                )
+        c.commit()
+    name = next(m["name"] for m in PODSTOLYA_MODELS if m["article"] == article)
+    return {"ok": True, "message": f"🪑 {name}: {before} → {after} шт."}
+
+
 def prod_data(today: date) -> dict:
     orders = sheets.read_orders()
     stock = sheets.latest_stock()
@@ -899,7 +961,7 @@ def prod_data(today: date) -> dict:
                      "todo": max(0, need_w - have_w - fr.get(w, 0))})
     return {"plan": logic.production_plan(orders, today), "stock": rows, "frames": frames, "weld": weld,
             "today": max(0, total - done), "shipped": done, "blanks": blanks_data(), "legs": legs_data(), "legs_painted": legs_data("painted"),
-            "pack": pack_data(orders, today, done)}
+            "pack": pack_data(orders, today, done), "podstolya": podstolya_data()}
 
 
 def pack_data(orders: list, today: date, done: int) -> dict:
@@ -3458,6 +3520,13 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                         log.exception("Приложение: не смог списать сваренные ножки")
                 log.info("Приложение: %s %s %+d -> %d (%s)", title, height, delta, new, who)
                 return 200, {"ok": True, "message": msg}
+            if path == "/api/prod/podstolya":
+                shop = str(body.get("shop") or "").strip()
+                article = str(body.get("article") or "").strip()
+                try:
+                    return 200, podstolya_change(shop, article, delta)
+                except ValueError as e:
+                    return 400, {"error": str(e)}
             if path == "/api/prod/frames":
                 width = _int(body.get("width"), 0)
                 if width not in sheets.frame_widths():

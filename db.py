@@ -229,6 +229,15 @@ CREATE TABLE IF NOT EXISTS podstolya_bom (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (article, part_name)
 );
+
+-- Остатки подстольев по цехам: weld (сварочный), paint (малярный), pack (упаковочный)
+CREATE TABLE IF NOT EXISTS podstolya_stock (
+    shop        TEXT NOT NULL,
+    article     TEXT NOT NULL,
+    qty         INTEGER NOT NULL DEFAULT 0,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (shop, article)
+);
 """
 
 

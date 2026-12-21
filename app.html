@@ -952,6 +952,7 @@ function drawCourier(d){
       <tr><th>Куда</th><th>Кровать</th><th class="n">Шт</th></tr>
       ${day.rows.map((r, ri) => `<tr class="tap ${r.late ? "short" : ""}" onclick="deliveryView(${di},${ri})">
         <td><div class="pl">${esc(r.place)}</div><div class="ch">${esc(r.channel)}${r.late ? " · просрочен" : ""}</div>
+          ${r.comment ? `<div class="ch" style="color:var(--warn);font-weight:600;margin-top:3px">💬 ${esc(r.comment)}</div>` : ""}
           ${r.tel || r.address ? `<div class="qa">${r.tel ? `<a href="tel:${esc(r.tel)}" onclick="event.stopPropagation()">📞 ${esc(r.phone || "Позвонить")}</a>` : ""}${r.address ? `<a target="_blank" href="${esc(mapUrl(r.address))}" onclick="event.stopPropagation()">🗺 Карта</a>` : ""}</div>` : ""}</td>
         <td>${r.beds.map(esc).join("<br>")}</td><td class="n">${r.qty}</td></tr>`).join("")}
       </table>` : `<div class="muted" style="text-align:center;padding:8px">${day.today ? "Доставок нет 🎉" : "Доставок пока нет"}</div>`;
@@ -969,7 +970,7 @@ function deliveryView(di, ri){
   const min = iso(t);
   sheet(`<h3>${esc(r.place)}</h3><div class="muted">${esc(r.channel)} · ${day.label.toLowerCase()} ${day.date}${r.late ? " · просрочен" : ""}</div>
     <table><tr><th>Кровать</th></tr>${r.beds.map(b => `<tr><td>${esc(b)}</td></tr>`).join("")}</table>
-    <div class="muted" style="margin-top:8px">Заказ${r.orders.length > 1 ? "ы" : ""}: ${r.orders.map(esc).join(", ")}${r.phone ? `<br>Телефон: ${esc(r.phone)}` : ""}</div>
+    <div class="muted" style="margin-top:8px">Заказ${r.orders.length > 1 ? "ы" : ""}: ${r.orders.map(esc).join(", ")}${r.client ? `<br>Клиент: ${esc(r.client)}` : ""}${r.phone ? `<br>Телефон: ${esc(r.phone)}` : ""}${r.comment ? `<br><b style="color:var(--warn)">💬 Комментарий: ${esc(r.comment)}</b>` : ""}</div>
     <div class="actions">
       ${r.tel ? `<a class="btn" href="tel:${esc(r.tel)}">📞 Позвонить</a>` : ""}
       ${r.address ? `<a class="btn" target="_blank" href="${esc(mapUrl(r.address))}">🗺 Карта</a>` : ""}
@@ -1057,6 +1058,7 @@ function drawWeld(d){
         <td class="n">${w.frames}</td><td class="n">${w.todo || ""}</td>${d.blanks.ok ? `<td class="n">${en[w.width] ?? "—"}</td>` : ""}</tr>`).join("")}
     </table></div>
     ${legsBlock(d.legs, "welded", "Сваренные ножки · штучно", "🦵 Внести сваренные ножки")}
+    ${podstolyaBlock(d.podstolya, "weld", "🪑 Подстолья (столы) · сварено")}
     <div class="muted" style="margin:6px 4px">«Сварить» = нужно по заказам − уже покрашено − уже сварено. «Загот.» — на сколько каркасов хватает заготовок.
     Сваренный каркас сам списывает заготовки: ${Object.entries(d.blanks.bom || {}).map(([n, k]) => `${n.toLowerCase()} ×${k}`).join(", ")}.</div>`;
 }
@@ -1101,7 +1103,8 @@ function drawPaint(d){
     <div class="card" style="padding:6px 10px"><table>
       <tr><th>Кровать</th><th class="n">Есть</th><th class="n">Нужно</th><th class="n">Не хват.</th></tr>${rows}</table></div>
     <div class="muted" style="margin:6px 4px">Добавленные кровати сами списываются со сваренных каркасов.</div>
-    ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "🎨 Внести окрашенные ножки")}`;
+    ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "🎨 Внести окрашенные ножки")}
+    ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы) · покрашено")}`;
 }
 
 function shortText(e){
@@ -1224,7 +1227,38 @@ function drawPack(d){
       ${p.stock.map(x => `<tr class="tap" onclick="packForm('${x.key}')"><td>${esc(x.name)}</td><td class="n">${x.qty}</td></tr>`).join("")}
     </table>` : `<div class="muted" style="padding:8px 0">Пока пусто — внесите упакованные кровати кнопкой выше.</div>`}</div>
     <div class="muted" style="margin:6px 4px">Чёрных: ${p.black} · Белых: ${p.white}. «Кровати отгружены» вписывает отгрузку в таблицу и убирает эти кровати со склада в упаковке.</div>
-    <button class="btn" style="width:100%;margin-top:6px" onclick="shipLog()">📋 Таблица отгрузки</button>`;
+    <button class="btn" style="width:100%;margin-top:6px" onclick="shipLog()">📋 Таблица отгрузки</button>
+    ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы) · в упаковке")}`;
+}
+
+function podstolyaBlock(pd, shop, title){
+  if (!pd || !pd.models || !pd.models.length) return "";
+  const map = pd[shop] || {};
+  const total = pd.models.reduce((a, m) => a + (map[m.article] || 0), 0);
+  return `<h2>${title} · ${total} шт.</h2>
+    <div class="card" style="padding:6px 10px"><table>
+      <tr><th>Модель</th><th class="n">Шт</th></tr>
+      ${pd.models.map((m, i) => `<tr class="tap" onclick="podstolyaForm('${shop}',${i})"><td>${esc(m.name)}<div class="muted" style="font-size:11px">${esc(m.article)}</div></td><td class="n">${map[m.article] || 0}</td></tr>`).join("")}
+    </table></div>`;
+}
+function podstolyaForm(shop, i){
+  const pd = window._prod && window._prod.podstolya; if (!pd) return;
+  const m = pd.models[i]; if (!m) return;
+  const have = (pd[shop] || {})[m.article] || 0;
+  const labels = {weld: "Сварочный цех", paint: "Малярный цех", pack: "Упаковочный цех"};
+  const hint = shop === "paint" ? "Добавленные подстолья автоматически спишутся из сваренных." : "Ошиблись — нажмите «− Убрать».";
+  sheet(`<h3>🪑 ${esc(m.name)}</h3><div class="muted">${labels[shop] || shop} · ${esc(m.article)} · сейчас ${have} шт.<br>${hint}</div>
+    <label class="l">Сколько штук</label>${stepper("pd-n", 1)}
+    <div class="actions">
+      <button class="btn" onclick="podstolyaSave('${shop}',${i},-num('pd-n'),this)">− Убрать</button>
+      <button class="btn main" onclick="podstolyaSave('${shop}',${i},num('pd-n'),this)">+ Добавить</button>
+    </div>`);
+}
+async function podstolyaSave(shop, i, delta, btn){
+  const pd = window._prod && window._prod.podstolya; if (!pd) return;
+  const m = pd.models[i]; if (!m) return;
+  if (!delta) return toast("Укажите количество");
+  await act(btn, "/api/prod/podstolya", {shop, article: m.article, delta});
 }
 
 const gv = id => document.getElementById(id).dataset.v;
@@ -1527,6 +1561,7 @@ function obCard(r){
       <div>Доставка</div><div>${esc(r.delivery || "—")}${r.address ? `<small>${esc(r.address)}</small>` : ""}</div>
       <div>Статус</div><div><span class="st ${r.tab}" style="margin:0">${esc(status)}</span></div>
       <div>Площадка</div><div>${esc(r.channel || "—")}</div>
+      ${r.comment ? `<div style="color:var(--warn);font-weight:600">Комментарий</div><div style="color:var(--warn);font-weight:600">${esc(r.comment)}</div>` : ""}
     </div></div>`;
 }
 let _obLpT = null;
