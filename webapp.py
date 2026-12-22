@@ -3470,6 +3470,18 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
         msg = f"🔄 Проверка {src} запущена · заказов в базе: {res.get('total', 0)}" if src else f"🔄 Таблица обновлена · заказов: {res.get('total', 0)}"
         return 200, {"ok": True, "message": msg}
 
+    if method == "POST" and path == "/api/manager/ym-returns" and "manager" in tabs:
+        if not config.YM_TOKEN:
+            return 200, {"ok": False, "error": "Не задан YANDEX_MARKET_TOKEN"}
+        try:
+            import ym_watch
+            rets = ym_watch.fetch_returns(days=90)
+            ready = sum(1 for r in rets if r["ready"])
+            return 200, {"ok": True, "returns": rets, "ready": ready}
+        except Exception as e:
+            log.exception("Приложение: возвраты Яндекс Маркета")
+            return 200, {"ok": False, "error": str(e)}
+
     if method == "POST" and path == "/api/manager/site-requests/done" and "manager" in tabs:
         order_no = str(body.get("order_no") or "").strip()
         if not order_no:

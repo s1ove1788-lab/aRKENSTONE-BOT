@@ -1059,16 +1059,15 @@ function drawWeld(d){
   const todo = d.weld.reduce((a, w) => a + w.todo, 0);
   const en = Object.fromEntries((d.blanks.enough || []).map(e => [e.width, e.total]));  // хватает и длинных, и поперечных
   return `
-    <button class="btn main big" style="width:100%;margin-bottom:6px" onclick="frameForm()">🔩 Внести сваренные каркасы</button>
     <h2>Нужно сварить · ${todo} шт.</h2>
     <div class="card" style="padding:6px 10px"><table>
       <tr><th>Размер</th><th class="n">Сварено</th><th class="n">Сварить</th>${d.blanks.ok ? `<th class="n">Загот.</th>` : ""}</tr>
       ${d.weld.map((w, i) => `<tr class="tap ${w.todo ? "short" : ""}" onclick="frameForm(${i})"><td>${w.width}</td>
         <td class="n">${w.frames}</td><td class="n">${w.todo ? `<span class="pill-warn">${w.todo}</span>` : ""}</td>${d.blanks.ok ? `<td class="n">${en[w.width] ?? "—"}</td>` : ""}</tr>`).join("")}
     </table></div>
-    ${legsBlock(d.legs, "welded", "Сваренные ножки · штучно", "🦵 Внести сваренные ножки")}
+    ${legsBlock(d.legs, "welded", "Сваренные ножки · штучно", "")}
     ${podstolyaBlock(d.podstolya, "weld", "🪑 Подстолья (столы)")}
-    <div class="muted" style="margin:6px 4px">«Сварить» = нужно по заказам − уже покрашено − уже сварено. «Загот.» — на сколько каркасов хватает заготовок.
+    <div class="muted" style="margin:6px 4px">Нажмите на нужный размер, чтобы добавить или убрать. «Сварить» = нужно по заказам − уже покрашено − уже сварено. «Загот.» — на сколько каркасов хватает заготовок.
     Сваренный каркас сам списывает заготовки: ${Object.entries(d.blanks.bom || {}).map(([n, k]) => `${n.toLowerCase()} ×${k}`).join(", ")}.</div>`;
 }
 
@@ -1096,7 +1095,7 @@ function legsBlock(list, kind, title, btn){
   const cells = l => painted ? `<td class="n">${l.black ?? 0}</td><td class="n">${l.white ?? 0}</td>` : `<td class="n">${l.n}</td>`;
   return `<h2>${title}</h2>` + (list.length ? `<div class="card" style="padding:6px 10px"><table>${head}
     ${list.map((l, i) => `<tr class="tap" onclick="legsForm(${i},'${kind}')"><td>${l.height}</td>${cells(l)}</tr>`).join("")}</table>
-    <button class="btn" style="width:100%;margin-top:8px" onclick="legsForm(0,'${kind}')">${btn}</button></div>`
+    ${btn ? `<button class="btn" style="width:100%;margin-top:8px" onclick="legsForm(0,'${kind}')">${btn}</button>` : ""}</div>`
     : `<div class="card muted">Нет блока «Размер ножки» на листе.</div>`);
 }
 
@@ -1484,9 +1483,48 @@ function drawManager(d){
     ${d.site_new ? `<button class="btn big" style="width:100%;margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="siteRequestsPage()">🌐 Заявки с сайта <span class="badge">${d.site_new}</span></button>` : ""}
     <button class="btn main big" style="width:100%;margin-top:8px" onclick="addOrderMenu()">➕ Добавить заказ</button>
     <button class="btn big" style="width:100%;margin-top:8px" onclick="refreshOrdersNow(this)">🔄 Обновить заказы</button>
+    <button class="btn big" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">↩️ Возвраты ЯМ</button>
     ${d.links.filter(l => !l.hidden).map(l => `<a class="btn" style="margin-top:8px" target="_blank" href="${esc(l.url)}">${esc(l.title)}</a>`).join("")}
     <button class="btn" style="width:100%;margin-top:8px" onclick="staffPage()">👥 Сотрудники · ${d.devices.length}</button>`;
   window._mgr = d;
+}
+
+async function ymReturnsPage(){
+  page("Возвраты ЯМ", `<div class="empty">Загружаю возвраты с Яндекс Маркета…</div>`);
+  let r;
+  try {
+    r = await call("/api/manager/ym-returns", {});
+  } catch (e) {
+    return page("Возвраты ЯМ", `<div class="card muted">Ошибка загрузки: ${esc(e.message || e)}</div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
+  }
+  if (!r.ok) {
+    return page("Возвраты ЯМ", `<div class="card muted">${esc(r.error || "Не удалось загрузить возвраты")}</div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
+  }
+  const list = r.returns || [];
+  const readyCount = list.filter(x => x.ready).length;
+  const body = list.length ? list.map(x => {
+    const pp = [x.pickup_name, x.pickup_address].filter(Boolean).join(" · ");
+    return `<div class="card ${x.ready ? "late" : ""}">
+      <div class="row" style="align-items:flex-start">
+        <div class="grow">
+          <div class="title">${esc(x.type_ru)} № ${esc(x.order_id)}</div>
+          <div class="sub">${(x.items || []).map(esc).join("<br>") || "Товар не указан"}</div>
+          ${pp ? `<div class="sub" style="margin-top:4px">📍 ${esc(pp)}</div>` : ""}
+          ${x.updated || x.created ? `<div class="sub" style="margin-top:2px">Дата: ${esc(x.updated || x.created)}</div>` : ""}
+        </div>
+        <span class="${x.ready ? "pill-warn" : "badge"}">${esc(x.status_ru)}</span>
+      </div>
+    </div>`;
+  }).join("") : `<div class="empty">Возвратов и невыкупов за последние 90 дней нет</div>`;
+  page("Возвраты ЯМ", `
+    <div class="stats" style="grid-template-columns:1fr 1fr">
+      <div class="stat"><b>${readyCount}</b><small>готовы к забору</small></div>
+      <div class="stat"><b>${list.length}</b><small>всего за 90 дней</small></div>
+    </div>
+    <button class="btn" style="width:100%;margin:6px 0 10px" onclick="ymReturnsPage()">🔄 Обновить возвраты</button>
+    ${body}`);
 }
 
 function staffPage(){

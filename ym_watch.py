@@ -453,7 +453,123 @@ def poll(notify) -> dict:
                 log.info("Яндекс Маркет: дописал номер отгрузки в %d строк", n)
         except Exception:
             log.exception("Не удалось дописать номера отгрузок")
+    try:
+        poll_returns(notify)
+    except Exception:
+        log.exception("Не смог проверить возвраты Яндекс Маркета")
     return {"total": len(current), "new": len(fresh), "added": added, "baseline": False, "sample": sample}
+
+
+RET_TYPE_RU = {"RETURN": "Возврат", "UNREDEEMED": "Невыкуп"}
+RET_STATUS_RU = {
+    "READY_FOR_PICKUP": "🔥 Готов к забору",
+    "IN_TRANSIT": "🚚 В пути",
+    "RECEIVED": "📥 Принят от покупателя",
+    "CREATED": "⏳ Создан",
+    "PICKED": "✅ Забран",
+    "CANCELLED": "❌ Отменён",
+    "EXPIRED": "⌛ Истёк срок хранения",
+    "FULFILMENT_RECEIVED": "🏬 На складе Маркета",
+    "PREPARED_FOR_UTILIZATION": "⚠️ К утилизации",
+    "UTILIZED": "⚠️ Утилизирован",
+}
+_RET_PRIORITY = {
+    "READY_FOR_PICKUP": 0,
+    "IN_TRANSIT": 1,
+    "RECEIVED": 2,
+    "CREATED": 3,
+    "FULFILMENT_RECEIVED": 4,
+    "PICKED": 5,
+    "CANCELLED": 6,
+    "EXPIRED": 7,
+}
+
+
+def fetch_returns(days: int = 90) -> list:
+    """Возвраты и невыкупы по всем кампаниям Яндекс Маркета за последние N дней."""
+    from_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    out, seen_ids = [], set()
+    for c in campaigns():
+        cid = c.get("id")
+        if not cid:
+            continue
+        token, seen_tokens = None, set()
+        for _ in range(20):
+            params = {"fromDate": from_date, "limit": 50}
+            if token:
+                params["page_token"] = token
+            r = _get(f"/v2/campaigns/{cid}/returns", params)
+            if r.status_code == 403:
+                log.warning("Маркет возвраты (кампания %s): нет прав (403) — проверьте scope ключа API", cid)
+                break
+            r.raise_for_status()
+            data = r.json()
+            res = data.get("result") if isinstance(data.get("result"), dict) else data
+            for ret in res.get("returns") or []:
+                rid = str(ret.get("id") or "")
+                if not rid or rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                st = (ret.get("shipmentStatus") or "").upper()
+                rt = (ret.get("returnType") or "").upper()
+                pp = ret.get("logisticPickupPoint") or {}
+                pp_addr = ((pp.get("address") or {}).get("street") or "")
+                pp_city = ((pp.get("address") or {}).get("city") or "")
+                pp_house = ((pp.get("address") or {}).get("house") or "")
+                addr_parts = [x for x in (pp_city, pp_addr, pp_house) if x]
+                items = []
+                for it in ret.get("items") or []:
+                    sku = it.get("shopSku") or it.get("offerId") or ""
+                    cnt = int(it.get("count") or 1)
+                    items.append(f"{logic.article_name(sku, sku) if sku else 'Товар'} ×{cnt}")
+                out.append({
+                    "id": rid,
+                    "order_id": str(ret.get("orderId") or ""),
+                    "type": rt,
+                    "type_ru": RET_TYPE_RU.get(rt, rt or "Возврат"),
+                    "status": st,
+                    "status_ru": RET_STATUS_RU.get(st, st or "—"),
+                    "items": items,
+                    "pickup_name": (pp.get("name") or "").strip(),
+                    "pickup_address": ", ".join(addr_parts),
+                    "created": (ret.get("creationDate") or "")[:10],
+                    "updated": (ret.get("updateDate") or "")[:10],
+                    "ready": st == "READY_FOR_PICKUP",
+                })
+            token = ((res.get("paging") or {}).get("nextPageToken"))
+            if not token or token in seen_tokens:
+                break
+            seen_tokens.add(token)
+    out.sort(key=lambda x: (_RET_PRIORITY.get(x["status"], 9), x["updated"] or x["created"] or ""), reverse=False)
+    return out
+
+
+def poll_returns(notify) -> int:
+    """Уведомляет менеджеров, когда возврат или невыкуп ЯМ переходит в READY_FOR_PICKUP."""
+    import json
+    rets = fetch_returns(days=90)
+    ready = [r for r in rets if r["ready"]]
+    raw = sheets.get_setting("ym_returns_ready_seen", max_age=0) or "[]"
+    try:
+        seen = set(json.loads(raw))
+    except Exception:
+        seen = set()
+    fresh = [r for r in ready if r["id"] not in seen]
+    if not fresh:
+        return 0
+    lines = ["↩️ Прибыли возвраты Яндекс Маркета — готовы к забору:"]
+    for r in fresh[:15]:
+        it_text = ", ".join(r["items"]) if r["items"] else "товар не указан"
+        pp_text = " · ".join(x for x in (r["pickup_name"], r["pickup_address"]) if x)
+        lines.append(f"• {r['type_ru']} № {r['order_id']}: {it_text}" + (f"\n  📍 {pp_text}" if pp_text else ""))
+    if len(fresh) > 15:
+        lines.append(f"…и ещё {len(fresh) - 15}")
+    notify("\n".join(lines))
+    seen |= {r["id"] for r in fresh}
+    # держим последние 500 ID, чтобы настройка не разрасталась
+    sheets.set_setting("ym_returns_ready_seen", json.dumps(sorted(seen)[-500:], ensure_ascii=False))
+    log.info("Яндекс Маркет: уведомление о %d готовых к забору возвратах", len(fresh))
+    return len(fresh)
 
 
 def diagnose(order_id: str) -> str:
