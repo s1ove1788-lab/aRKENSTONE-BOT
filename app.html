@@ -1106,12 +1106,11 @@ function drawPaint(d){
   }).join("");
   const lack = d.stock.reduce((a, x) => a + Math.max(0, x.need - (x.have || 0)), 0);
   return `
-    <button class="btn main big" style="width:100%;margin-bottom:6px" onclick="stockForm()">🎨 Внести окрашенные кровати</button>
     <h2>Окрашенные · не хватает ${lack} шт.</h2>
     <div class="card" style="padding:6px 10px"><table>
       <tr><th>Кровать</th><th class="n">Есть</th><th class="n">Нужно</th><th class="n">Не хват.</th></tr>${rows}</table></div>
-    <div class="muted" style="margin:6px 4px">Добавленные кровати сами списываются со сваренных каркасов.</div>
-    ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "🎨 Внести окрашенные ножки")}
+    <div class="muted" style="margin:6px 4px">Нажмите на нужную кровать, чтобы добавить или убрать. Добавленные кровати сами списываются со сваренных каркасов.</div>
+    ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "")}
     ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы)")}`;
 }
 
