@@ -134,10 +134,12 @@ tr.tap td:last-child::after{content:" ›";color:var(--muted)}
   border-radius:10px;padding:10px 6px;font:inherit;cursor:pointer}
 .seg button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 label.l{display:block;font-size:13px;color:var(--muted);margin:6px 2px 4px}
-table.dl td{vertical-align:top}
-table.dl td:nth-child(2){white-space:nowrap;font-size:14px}
-table.dl td:first-child{word-break:break-word}
-table.dl .pl{font-weight:600}
+table.dl{table-layout:fixed;width:100%}
+table.dl td{vertical-align:top;padding:8px 6px}
+table.dl th:first-child,table.dl td:first-child{width:50%;word-break:break-word;overflow-wrap:anywhere}
+table.dl th:nth-child(2),table.dl td:nth-child(2){width:38%;white-space:normal;word-break:break-word;overflow-wrap:anywhere;font-size:13px;line-height:1.35}
+table.dl th:last-child,table.dl td:last-child{width:12%;white-space:nowrap;text-align:right;padding-right:4px}
+table.dl .pl{font-weight:600;line-height:1.3}
 table.ot td{font-size:14px}
 table.bt td,table.bt th{font-size:13px;padding:6px 4px;white-space:nowrap}
 table.bf td{padding:6px 4px;vertical-align:middle}
