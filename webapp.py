@@ -877,15 +877,24 @@ def _shipped_today(today: date) -> int:
 
 
 PODSTOLYA_MODELS = [
-    {"article": "ПУ140.80.75.Р", "name": "Сборное 140×80×75"},
-    {"article": "ПУ140х80х75T",  "name": "Трапеция 140×80×75"},
-    {"article": "ПУ118х57х74",   "name": "Loft 118×57×74"},
+    {"article": "p_shaped", "name": "П-образное"},
+    {"article": "square",   "name": "⬜ Квадрат"},
 ]
 PODSTOLYA_SHOPS = ("weld", "paint", "pack")
 
 
-def podstolya_data() -> dict:
-    """Остатки подстольев по цехам (сварочный, малярный, упаковочный) из PostgreSQL."""
+def podstolie_type_for_order(o: dict):
+    """Определяет тип подстолья для активного заказа: 'p_shaped' (П-образное) или 'square' (Квадрат)."""
+    txt = f"{o.get('article') or ''} {o.get('size') or ''}".lower()
+    if "подстоль" not in txt and not txt.strip().startswith("пу"):
+        return None
+    if any(k in txt for k in ("п-образ", "п образ", "трапец", "140х80х75t", "140х80х75т", "140x80x75t")):
+        return "p_shaped"
+    return "square"
+
+
+def podstolya_data(orders: list = None) -> dict:
+    """Остатки и потребность по подстольям (2 типа: П-образное и Квадрат) из PostgreSQL."""
     by_shop = {sh: {m["article"]: 0 for m in PODSTOLYA_MODELS} for sh in PODSTOLYA_SHOPS}
     if _pg_chat_on():
         try:
@@ -898,7 +907,31 @@ def podstolya_data() -> dict:
                             by_shop[shop][art] = int(qty or 0)
         except Exception:
             log.exception("Приложение: подстолья (чтение PostgreSQL)")
-    return {"models": PODSTOLYA_MODELS, **by_shop}
+    need_map = {m["article"]: 0 for m in PODSTOLYA_MODELS}
+    for o in orders or []:
+        if o.get("status"):
+            continue
+        t = podstolie_type_for_order(o)
+        if t in need_map:
+            need_map[t] += logic.qty(o)
+    rows = []
+    for m in PODSTOLYA_MODELS:
+        art = m["article"]
+        welded = by_shop["weld"][art]
+        painted = by_shop["paint"][art]
+        packed = by_shop["pack"][art]
+        need = need_map[art]
+        rows.append({
+            "article": art,
+            "name": m["name"],
+            "weld": welded,
+            "paint": painted,
+            "pack": packed,
+            "need": need,
+            "todo_weld": max(0, need - painted - welded),
+            "lack_paint": max(0, need - painted),
+        })
+    return {"models": PODSTOLYA_MODELS, "rows": rows, **by_shop}
 
 
 def podstolya_change(shop: str, article: str, delta: int) -> dict:
@@ -961,7 +994,7 @@ def prod_data(today: date) -> dict:
                      "todo": max(0, need_w - have_w - fr.get(w, 0))})
     return {"plan": logic.production_plan(orders, today), "stock": rows, "frames": frames, "weld": weld,
             "today": max(0, total - done), "shipped": done, "blanks": blanks_data(), "legs": legs_data(), "legs_painted": legs_data("painted"),
-            "pack": pack_data(orders, today, done), "podstolya": podstolya_data()}
+            "pack": pack_data(orders, today, done), "podstolya": podstolya_data(orders)}
 
 
 def pack_data(orders: list, today: date, done: int) -> dict:

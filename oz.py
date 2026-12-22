@@ -56,12 +56,19 @@ def mask(obj, key: str = ""):
 # --------------------------------------------------------------- запросы
 ACTIVE_STATUSES = {"awaiting_registration", "acceptance_in_progress", "awaiting_approve",
                    "awaiting_packaging", "awaiting_deliver"}  # ещё не отгружены
+COURIER_ACTIVE_STATUSES = {"delivering", "driver_pickup"}  # «Наш курьер»: уже в доставке
+
+
+def _is_active(p: dict) -> bool:
+    """Активный заказ: ещё не отгружен, либо свой курьер («ОЗ») в статусе доставки."""
+    st = p.get("status")
+    return st in ACTIVE_STATUSES or (st in COURIER_ACTIVE_STATUSES and channel_guess(p) == "ОЗ")
 
 
 def fetch_unfulfilled(limit: int = 100, max_pages: int = 10, only_active: bool = True) -> list:
     """Отправления FBS/rFBS за последние 30 дней и ближайшие 30. Метод /v4/posting/fbs/list с курсором
-    (v3 Озон отключил). Фильтр по статусу в запросе Озон игнорирует, поэтому активные (ещё не отгруженные)
-    отбираем сами. Бросает исключение при ошибке."""
+    (v3 Озон отключил). Фильтр по статусу в запросе Озон игнорирует, поэтому активные (ещё не отгруженные,
+    а для «Наш курьер» — и доставляемые) отбираем сами. Бросает исключение при ошибке."""
     now = datetime.now(timezone.utc)
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     out, seen, cursor = [], set(), ""
@@ -78,7 +85,7 @@ def fetch_unfulfilled(limit: int = 100, max_pages: int = 10, only_active: bool =
         part = res.get("postings") or []
         for p in part:
             num = str(p.get("posting_number"))
-            if num in seen or (only_active and p.get("status") not in ACTIVE_STATUSES):
+            if num in seen or (only_active and not _is_active(p)):
                 continue
             seen.add(num)
             out.append(p)
@@ -329,11 +336,11 @@ def discovery(mode: str = "") -> list:
     by_status: dict = {}
     for p in postings:
         by_status[p.get("status")] = by_status.get(p.get("status"), 0) + 1
-    active = [p for p in postings if p.get("status") in ACTIVE_STATUSES]
+    active = [p for p in postings if _is_active(p)]
     lines = [f"📦 Озон за последние 30 дней: {len(postings)} отправлений",
-             f"Ждут отгрузки: {len(active)}"]
+             f"Ждут отгрузки / у курьера: {len(active)}"]
     lines += [f"{STATUS_RU.get(s, s)}: {n}" for s, n in sorted(by_status.items(), key=lambda x: str(x[0]))
-              if s not in ACTIVE_STATUSES]
+              if s not in ACTIVE_STATUSES and s not in COURIER_ACTIVE_STATUSES]
     shown = sorted(active, key=lambda p: p.get("in_process_at") or "", reverse=True)[:5] or \
         sorted(postings, key=lambda p: p.get("in_process_at") or "", reverse=True)[:3]
     lines += ["", "Ждущие отгрузки:" if active else "Последние заказы (ждущих отгрузки сейчас нет):"]
@@ -397,14 +404,18 @@ def fill_pek(current: dict, notify) -> None:
 
 def poll(notify) -> dict:
     allp = [p for p in fetch_unfulfilled(only_active=False) if p.get("posting_number")]
-    current = {str(p["posting_number"]): p for p in allp if p.get("status") in ACTIVE_STATUSES}
+    current = {str(p["posting_number"]): p for p in allp if _is_active(p)}
     cancelled = {str(p["posting_number"]): ((p.get("cancellation") or {}).get("cancel_reason") or "причина не указана")
                  for p in allp if p.get("status") == "cancelled"}
     seen = sheets.oz_seen()
     now = datetime.now().strftime("%d.%m.%Y %H:%M")
     sample = format_posting(max(current.values(), key=lambda p: p.get("in_process_at") or "")) if current else ""
     in_table = sheets.table_order_ids()  # сверка: что есть в Озоне, но ещё не внесено в таблицу
-    fresh = sorted((p for pn, p in current.items() if pn not in seen and pn not in in_table), key=lambda p: p.get("in_process_at") or "")
+    fresh = sorted(
+        (p for pn, p in current.items()
+         if pn not in in_table and (pn not in seen or (channel_guess(p) == "ОЗ" and p.get("status") in COURIER_ACTIVE_STATUSES))),
+        key=lambda p: p.get("in_process_at") or "",
+    )
     if fresh:
         tags, added = {}, 0
         if config.OZ_AUTOADD:

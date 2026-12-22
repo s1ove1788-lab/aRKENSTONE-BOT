@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Arkenstone</title>
-<meta name="theme-color" content="#1d2a24">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&display=swap">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -29,32 +32,35 @@
 </script>
 <style>
 :root{
-  --bg:#f3f1ec; --card:#ffffff; --ink:#1c1f1d; --muted:#6c716d; --line:#e2dfd7;
-  --accent:#1f6b4f; --accent-ink:#ffffff; --warn:#b4531a; --warn-bg:#fbeee4;
-  --ok-bg:#e5f2ec; --bar:#1d2a24; --bar-ink:#e9efe9; --chip:#ece9e1;
+  --bg:#f5f4f0; --card:#ffffff; --ink:#111111; --muted:#666666; --line:#e4e1da;
+  --accent:#f5c400; --accent-ink:#0a0a0a; --warn:#c94d14; --warn-bg:#fdf0e8;
+  --ok-bg:#fbf5d8; --bar:#000000; --bar-ink:#f5f5f5; --chip:#ebe9e2;
+  --display:"Oswald","Arial Narrow","Roboto Condensed",system-ui,sans-serif;
 }
 /* Тема: «как в телефоне» (по умолчанию) или выбранная в приложении — атрибут data-theme на <html> */
 :root{color-scheme:light}
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg:#121614; --card:#1b201d; --ink:#e8ebe8; --muted:#97a09a; --line:#2b322e;
-    --accent:#4fb487; --accent-ink:#0d1a13; --warn:#f0965a; --warn-bg:#33231a;
-    --ok-bg:#1d2d25; --bar:#0d110f; --bar-ink:#e9efe9; --chip:#252b27;
+    --bg:#080808; --card:#121212; --ink:#f5f5f5; --muted:#9a9a9a; --line:#242424;
+    --accent:#f5c400; --accent-ink:#0a0a0a; --warn:#ff7a3d; --warn-bg:#2a1810;
+    --ok-bg:#211d08; --bar:#000000; --bar-ink:#f5f5f5; --chip:#1d1d1d;
     color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
-    --bg:#121614; --card:#1b201d; --ink:#e8ebe8; --muted:#97a09a; --line:#2b322e;
-    --accent:#4fb487; --accent-ink:#0d1a13; --warn:#f0965a; --warn-bg:#33231a;
-    --ok-bg:#1d2d25; --bar:#0d110f; --bar-ink:#e9efe9; --chip:#252b27;
+    --bg:#080808; --card:#121212; --ink:#f5f5f5; --muted:#9a9a9a; --line:#242424;
+    --accent:#f5c400; --accent-ink:#0a0a0a; --warn:#ff7a3d; --warn-bg:#2a1810;
+    --ok-bg:#211d08; --bar:#000000; --bar-ink:#f5f5f5; --chip:#1d1d1d;
     color-scheme:dark;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);
   font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--bar);color:var(--bar-ink);
-  padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:12px}
-header h1{font-size:18px;margin:0;flex:1;letter-spacing:.2px}
+  padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:12px;
+  border-bottom:1px solid #1e1e1e}
+header.xmas{border-bottom:0}
+header h1{font:700 24px/1 var(--display);margin:0;flex:1;letter-spacing:1px;text-transform:uppercase;color:#f5c400}
 /* ---------- новогодняя гирлянда в шапке (рисует xmasDraw, нажатиям не мешает) */
 header.xmas{padding-bottom:22px}
 header.xmas + main{padding-top:34px}  /* шарики висят ниже шапки — отодвигаем начало экрана */
@@ -73,8 +79,9 @@ nav button{flex:1;background:none;border:0;color:var(--muted);padding:8px 2px;fo
   display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:12px;cursor:pointer}
 nav button span{font-size:22px}
 nav button.on{color:var(--accent);background:var(--chip);font-weight:600}
-h2{font-size:15px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:22px 4px 10px}
+h2{font:700 17px/1.15 var(--display);text-transform:uppercase;letter-spacing:.9px;color:var(--ink);margin:24px 4px 10px}
 h2:first-child{margin-top:4px}
+.pill-warn{display:inline-block;min-width:26px;text-align:center;padding:2px 8px;border-radius:999px;background:var(--warn);color:#fff;font-size:13px;font-weight:700;line-height:1.25}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:10px}
 .card.late{border-color:var(--warn);background:var(--warn-bg)}
 .card .top{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
@@ -462,7 +469,7 @@ td.n.sum{white-space:nowrap;padding-left:14px}
 </head>
 <body>
 <header>
-  <h1>Arkenstone</h1>
+  <h1>ARKENSTONE</h1>
   <div class="who" id="who"></div>
   <button class="iconbtn" id="bell" aria-label="Уведомления о заказах" onclick="bellOpen()" hidden><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b class="bdot" id="belldot"></b></button>
   <button class="iconbtn" id="theme" aria-label="Тема" onclick="themeForm()" style="display:flex;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
@@ -1057,10 +1064,10 @@ function drawWeld(d){
     <div class="card" style="padding:6px 10px"><table>
       <tr><th>Размер</th><th class="n">Сварено</th><th class="n">Сварить</th>${d.blanks.ok ? `<th class="n">Загот.</th>` : ""}</tr>
       ${d.weld.map((w, i) => `<tr class="tap ${w.todo ? "short" : ""}" onclick="frameForm(${i})"><td>${w.width}</td>
-        <td class="n">${w.frames}</td><td class="n">${w.todo || ""}</td>${d.blanks.ok ? `<td class="n">${en[w.width] ?? "—"}</td>` : ""}</tr>`).join("")}
+        <td class="n">${w.frames}</td><td class="n">${w.todo ? `<span class="pill-warn">${w.todo}</span>` : ""}</td>${d.blanks.ok ? `<td class="n">${en[w.width] ?? "—"}</td>` : ""}</tr>`).join("")}
     </table></div>
     ${legsBlock(d.legs, "welded", "Сваренные ножки · штучно", "🦵 Внести сваренные ножки")}
-    ${podstolyaBlock(d.podstolya, "weld", "🪑 Подстолья (столы) · сварено")}
+    ${podstolyaBlock(d.podstolya, "weld", "🪑 Подстолья (столы)")}
     <div class="muted" style="margin:6px 4px">«Сварить» = нужно по заказам − уже покрашено − уже сварено. «Загот.» — на сколько каркасов хватает заготовок.
     Сваренный каркас сам списывает заготовки: ${Object.entries(d.blanks.bom || {}).map(([n, k]) => `${n.toLowerCase()} ×${k}`).join(", ")}.</div>`;
 }
@@ -1096,7 +1103,7 @@ function legsBlock(list, kind, title, btn){
 function drawPaint(d){
   const rows = d.stock.map((x, i) => {
     const lack = Math.max(0, x.need - (x.have || 0));
-    return `<tr class="tap ${lack ? "short" : ""}" onclick="stockForm(${i})"><td>${esc(x.name)}</td><td class="n">${x.have ?? "—"}</td><td class="n">${x.need || ""}</td><td class="n">${lack || ""}</td></tr>`;
+    return `<tr class="tap ${lack ? "short" : ""}" onclick="stockForm(${i})"><td>${esc(x.name)}</td><td class="n">${x.have ?? "—"}</td><td class="n">${x.need || ""}</td><td class="n">${lack ? `<span class="pill-warn">${lack}</span>` : ""}</td></tr>`;
   }).join("");
   const lack = d.stock.reduce((a, x) => a + Math.max(0, x.need - (x.have || 0)), 0);
   return `
@@ -1106,7 +1113,7 @@ function drawPaint(d){
       <tr><th>Кровать</th><th class="n">Есть</th><th class="n">Нужно</th><th class="n">Не хват.</th></tr>${rows}</table></div>
     <div class="muted" style="margin:6px 4px">Добавленные кровати сами списываются со сваренных каркасов.</div>
     ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "🎨 Внести окрашенные ножки")}
-    ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы) · покрашено")}`;
+    ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы)")}`;
 }
 
 function shortText(e){
@@ -1230,17 +1237,39 @@ function drawPack(d){
     </table>` : `<div class="muted" style="padding:8px 0">Пока пусто — внесите упакованные кровати кнопкой выше.</div>`}</div>
     <div class="muted" style="margin:6px 4px">Чёрных: ${p.black} · Белых: ${p.white}. «Кровати отгружены» вписывает отгрузку в таблицу и убирает эти кровати со склада в упаковке.</div>
     <button class="btn" style="width:100%;margin-top:6px" onclick="shipLog()">📋 Таблица отгрузки</button>
-    ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы) · в упаковке")}`;
+    ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы)")}`;
 }
 
 function podstolyaBlock(pd, shop, title){
   if (!pd || !pd.models || !pd.models.length) return "";
-  const map = pd[shop] || {};
-  const total = pd.models.reduce((a, m) => a + (map[m.article] || 0), 0);
-  return `<h2>${title} · ${total} шт.</h2>
+  const rows = pd.rows || pd.models.map(m => ({
+    article: m.article, name: m.name,
+    weld: (pd.weld || {})[m.article] || 0,
+    paint: (pd.paint || {})[m.article] || 0,
+    pack: (pd.pack || {})[m.article] || 0,
+    need: 0, todo_weld: 0, lack_paint: 0,
+  }));
+  if (shop === "weld") {
+    const todo = rows.reduce((a, r) => a + (r.todo_weld || 0), 0);
+    return `<h2>${title} · нужно сварить · ${todo} шт.</h2>
+      <div class="card" style="padding:6px 10px"><table>
+        <tr><th>Тип</th><th class="n">Сварено</th><th class="n">Сварить</th></tr>
+        ${rows.map((r, i) => `<tr class="tap ${r.todo_weld ? "short" : ""}" onclick="podstolyaForm('weld',${i})"><td>${esc(r.name)}</td><td class="n">${r.weld}</td><td class="n">${r.todo_weld ? `<span class="pill-warn">${r.todo_weld}</span>` : ""}</td></tr>`).join("")}
+      </table></div>`;
+  }
+  if (shop === "paint") {
+    const lack = rows.reduce((a, r) => a + (r.lack_paint || 0), 0);
+    return `<h2>${title} · окрашенные · не хватает ${lack} шт.</h2>
+      <div class="card" style="padding:6px 10px"><table>
+        <tr><th>Тип</th><th class="n">Есть</th><th class="n">Нужно</th><th class="n">Не хват.</th></tr>
+        ${rows.map((r, i) => `<tr class="tap ${r.lack_paint ? "short" : ""}" onclick="podstolyaForm('paint',${i})"><td>${esc(r.name)}</td><td class="n">${r.paint}</td><td class="n">${r.need || ""}</td><td class="n">${r.lack_paint ? `<span class="pill-warn">${r.lack_paint}</span>` : ""}</td></tr>`).join("")}
+      </table></div>`;
+  }
+  const total = rows.reduce((a, r) => a + (r.pack || 0), 0);
+  return `<h2>${title} · в упаковке · ${total} шт.</h2>
     <div class="card" style="padding:6px 10px"><table>
-      <tr><th>Модель</th><th class="n">Шт</th></tr>
-      ${pd.models.map((m, i) => `<tr class="tap" onclick="podstolyaForm('${shop}',${i})"><td>${esc(m.name)}<div class="muted" style="font-size:11px">${esc(m.article)}</div></td><td class="n">${map[m.article] || 0}</td></tr>`).join("")}
+      <tr><th>Тип</th><th class="n">Шт</th></tr>
+      ${rows.map((r, i) => `<tr class="tap" onclick="podstolyaForm('pack',${i})"><td>${esc(r.name)}</td><td class="n">${r.pack}</td></tr>`).join("")}
     </table></div>`;
 }
 function podstolyaForm(shop, i){
@@ -1249,7 +1278,7 @@ function podstolyaForm(shop, i){
   const have = (pd[shop] || {})[m.article] || 0;
   const labels = {weld: "Сварочный цех", paint: "Малярный цех", pack: "Упаковочный цех"};
   const hint = shop === "paint" ? "Добавленные подстолья автоматически спишутся из сваренных." : "Ошиблись — нажмите «− Убрать».";
-  sheet(`<h3>🪑 ${esc(m.name)}</h3><div class="muted">${labels[shop] || shop} · ${esc(m.article)} · сейчас ${have} шт.<br>${hint}</div>
+  sheet(`<h3>🪑 ${esc(m.name)}</h3><div class="muted">${labels[shop] || shop} · сейчас ${have} шт.<br>${hint}</div>
     <label class="l">Сколько штук</label>${stepper("pd-n", 1)}
     <div class="actions">
       <button class="btn" onclick="podstolyaSave('${shop}',${i},-num('pd-n'),this)">− Убрать</button>
