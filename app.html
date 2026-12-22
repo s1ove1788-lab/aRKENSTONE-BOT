@@ -1217,8 +1217,10 @@ function drawPack(d){
     ? `<div class="card" style="border-color:var(--warn)"><b style="color:var(--warn)">⚠️ Кроватей на упаковку ${esc(p.date)} не хватает:</b>
         <div style="margin-top:6px">${p.lack.map(x => `${esc(x.name)} — ${x.lack} шт.`).join("<br>")}</div></div>`
     : `<div class="card">✅ Кроватей на упаковку ${esc(p.date)} хватает</div>`;
-  const ship = p.qty ? `<button class="btn main big" style="width:100%;margin:10px 0" onclick="shippedForm()">✅ Кровати отгружены · ${p.qty} шт.</button>`
-    : `<div class="card muted" style="text-align:center;margin:10px 0">${p.shipped ? `Сегодня отгружено ${p.shipped} шт. ✅` : "На сегодня отгрузок нет"}</div>`;
+  const ship = p.qty ? `<button class="btn main big" style="width:100%;margin:10px 0 6px" onclick="shippedForm()">✅ Кровати отгружены · ${p.qty} шт.</button>
+    <button class="btn" style="width:100%;margin:0 0 10px" onclick="shippedExtraForm()">➕ Добавить кровати не из списка</button>`
+    : `<div class="card muted" style="text-align:center;margin:10px 0 6px">${p.shipped ? `Сегодня отгружено ${p.shipped} шт. ✅` : "На сегодня отгрузок нет"}</div>
+    <button class="btn" style="width:100%;margin:0 0 10px" onclick="shippedExtraForm()">➕ Добавить кровати не из списка</button>`;
   return `
     <button class="btn main big" style="width:100%;margin-bottom:6px" onclick="packForm()">➕ Внести кровати на склад</button>
     <h2>Сегодня на отгрузку · ${esc(p.date)}${p.qty ? ` · ${p.qty} шт.` : ""}</h2>
@@ -1321,11 +1323,66 @@ function shipLog(){
   page("📋 Таблица отгрузки", `<div class="muted" style="margin-bottom:6px">Последние две недели. Полная таблица — на листе «Таблица отгрузки» в Google Таблице.</div>` + body);
 }
 
-function shippedForm(){
-  const qty = (window._prod.pack && window._prod.pack.qty != null) ? window._prod.pack.qty : (window._prod.today ?? 0);
-  sheet(`<h3>Кровати отгружены?</h3><div class="muted">Отметим ${qty} шт. на сегодня: впишем в таблицу отгрузки, спишем со склада в упаковке и сообщим менеджеру.</div>
+window._shipExtra = [];
+function _renderShippedSheet(skipPlan){
+  const p = (window._prod && window._prod.pack) || {};
+  const planQty = skipPlan ? 0 : ((p.qty != null) ? p.qty : (window._prod.today ?? 0));
+  const ex = window._shipExtra || [];
+  const exQty = ex.reduce((a, x) => a + x.qty, 0);
+  const total = planQty + exQty;
+  const exHtml = ex.length ? `<div class="card" style="padding:6px 10px;margin:8px 0"><table>
+    <tr><th>Не из списка</th><th class="n">Шт</th><th></th></tr>
+    ${ex.map((x, i) => `<tr><td>${esc(x.name)}</td><td class="n">${x.qty}</td>
+      <td class="n" style="width:36px"><button class="iconbtn" style="font-size:16px" onclick="shipExtraDel(${i},${!!skipPlan})">✕</button></td></tr>`).join("")}
+  </table></div>` : "";
+  sheet(`<h3>${skipPlan ? "➕ Отгрузить не из списка" : "Кровати отгружены?"}</h3>
+    <div class="muted">${skipPlan ? `Спишем со склада в упаковке и запишем в таблицу отгрузки на сегодня.` : `Отметим ${planQty} шт. по списку${exQty ? ` + ${exQty} шт. не из списка` : ""} (всего ${total} шт.): впишем в таблицу отгрузки, спишем со склада в упаковке и сообщим менеджеру.`}</div>
+    ${exHtml}
+    <button class="btn" style="width:100%;margin:8px 0" onclick="shipExtraPick(${!!skipPlan})">➕ Добавить кровать не из списка</button>
     <div class="actions"><button class="btn" onclick="closeSheet()">Отмена</button>
-    <button class="btn main" onclick="act(this,'/api/prod/shipped',{})">Да, отгружены</button></div>`);
+    <button class="btn main" ${skipPlan && !ex.length ? "disabled" : ""} onclick="shippedSubmit(this,${!!skipPlan})">Да, отгружены${total ? ` (${total} шт.)` : ""}</button></div>`);
+}
+function shippedForm(){
+  window._shipExtra = [];
+  _renderShippedSheet(false);
+}
+function shippedExtraForm(){
+  window._shipExtra = [];
+  shipExtraPick(true);
+}
+function shipExtraDel(i, skipPlan){
+  window._shipExtra.splice(i, 1);
+  _renderShippedSheet(skipPlan);
+}
+function shipExtraPick(skipPlan){
+  const p = window._prod.pack;
+  const widths = Object.fromEntries(p.widths.map(x => [String(x), String(x)]));
+  sheet(`<h3>➕ Кровать не из списка</h3><div class="muted">Добавим к сегодняшней отгрузке и спишем со склада в упаковке.</div>
+    <label class="l">Размер</label>${seg("sx-w", widths, String(p.widths[0]))}
+    <label class="l">Ножки</label>${seg("sx-l", Object.fromEntries(p.legs.map(x => [x, x])), "30")}
+    <label class="l">Цвет</label>${seg("sx-c", {black: "Чёрная", white: "Белая"}, "black")}
+    <label class="l">Сколько</label>${stepper("sx-n", 1)}
+    <div class="actions">
+      <button class="btn" onclick="_renderShippedSheet(${!!skipPlan})">Назад</button>
+      <button class="btn main" onclick="shipExtraAdd(${!!skipPlan})">Добавить</button>
+    </div>`);
+}
+function shipExtraAdd(skipPlan){
+  const w = gv("sx-w"), l = gv("sx-l"), c = gv("sx-c") === "white" ? "06" : "04", q = num("sx-n");
+  if (!q || q < 1) return toast("Укажите количество");
+  const key = `${w}.${l}.${c}`;
+  const found = (window._prod.pack.keys || []).find(x => x.key === key);
+  const name = found ? found.name : `${w}/${l} ${c === "06" ? "белая" : "чёрная"}`;
+  window._shipExtra = window._shipExtra || [];
+  const prev = window._shipExtra.find(x => x.key === key);
+  if (prev) prev.qty += q;
+  else window._shipExtra.push({key, name, qty: q, channel: "Попутно"});
+  _renderShippedSheet(skipPlan);
+}
+async function shippedSubmit(btn, skipPlan){
+  const extra = window._shipExtra || [];
+  if (skipPlan && !extra.length) return toast("Добавьте хотя бы одну кровать");
+  await act(btn, "/api/prod/shipped", {extra, skip_plan: !!skipPlan});
 }
 
 function stockForm(i){

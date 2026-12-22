@@ -3531,7 +3531,41 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
     if method == "POST" and path.startswith("/api/prod/") and "prod" in tabs:
         with _lock:
             if path == "/api/prod/shipped":
-                return 200, {"ok": True, "message": _deps["shipped"](f"{who} (приложение)")}
+                raw_extra = body.get("extra") or []
+                valid_keys = set(logic.pack_keys())
+                extra_rows = []
+                for it in raw_extra:
+                    if not isinstance(it, dict):
+                        continue
+                    k = str(it.get("key") or "").strip()
+                    q = _int(it.get("qty"), 0)
+                    if k in valid_keys and 0 < q <= 50:
+                        extra_rows.append({"key": k, "name": logic.pack_name(k), "qty": q, "channel": str(it.get("channel") or "Попутно")[:32]})
+                msgs = []
+                if body.get("skip_plan") and extra_rows:
+                    pass
+                else:
+                    msgs.append(_deps["shipped"](f"{who} (приложение)"))
+                if extra_rows:
+                    sheets.packship_add(extra_rows, f"{who} (приложение)", today)
+                    need = {}
+                    for l in extra_rows:
+                        need[l["key"]] = need.get(l["key"], 0) + l["qty"]
+                    lack = []
+                    for key, before, after in sheets.pack_add([(k, -n) for k, n in need.items()]):
+                        if before < need[key]:
+                            lack.append(f"{logic.pack_name(key)} (нужно {need[key]}, было {before})")
+                    total_ex = sum(l["qty"] for l in extra_rows)
+                    ex_list = ", ".join(f"{l['name']} ×{l['qty']}" for l in extra_rows)
+                    msgs.append(f"➕ Дополнительно (не из списка): {total_ex} шт. ({ex_list})")
+                    if lack:
+                        msgs.append("⚠️ В упаковке было меньше: " + ", ".join(lack))
+                    if _deps.get("notify"):
+                        try:
+                            _deps["notify"](f"➕ Отгружено дополнительно (не из списка): {total_ex} шт.\n{ex_list}\nОтметил(а): {who}")
+                        except Exception:
+                            log.exception("Не смог уведомить менеджеров о попутной отгрузке")
+                return 200, {"ok": True, "message": "\n".join(msgs)}
             if path == "/api/prod/blanks":
                 return blanks_post(body, who)
             if path == "/api/prod/pack":
