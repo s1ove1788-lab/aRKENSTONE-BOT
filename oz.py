@@ -473,4 +473,119 @@ def poll(notify) -> dict:
             log.info("Озон: отменено заказов %d", len(gone))
     except Exception:
         log.exception("Не смог отметить отменённые заказы Озона")
+    try:
+        poll_returns(notify)
+    except Exception:
+        log.exception("Не смог проверить возвраты Озона")
     return {"total": len(current), "new": len(fresh), "baseline": False, "sample": sample}
+
+
+OZ_RET_TYPE_RU = {"ClientReturn": "Возврат", "Cancellation": "Отмена / невыкуп"}
+OZ_RET_STATUS_RU = {
+    "ArrivedAtReturnPlace": "🔥 В пункте выдачи",
+    "MovingToOzon": "🚚 В пути",
+    "OnTheWay": "🚚 В пути",
+    "MovingToSeller": "🚚 Едет продавцу",
+    "InTransit": "🚚 В пути",
+    "DeliveredToSeller": "✅ Выдан продавцу",
+    "ReturnedToSeller": "✅ Забран продавцом",
+    "Completed": "✅ Завершён",
+    "AcceptedInOzon": "🏬 На складе Ozon",
+    "Disposed": "⚠️ Утилизирован",
+    "Cancelled": "❌ Отменён",
+    "Rejected": "❌ Отклонён",
+}
+
+
+def fetch_returns(days: int = 90) -> list:
+    """Возвраты и невыкупы Ozon (POST /v1/returns/list) за последние N дней."""
+    if not (config.OZ_CLIENT_ID and config.OZ_API_KEY):
+        return []
+    now = datetime.now(timezone.utc)
+    time_from = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out, seen_ids, last_id = [], set(), 0
+    for _ in range(10):
+        body = {
+            "filter": {"logistic_return_date": {"time_from": time_from}},
+            "limit": 100,
+        }
+        if last_id:
+            body["last_id"] = last_id
+        r = _post("/v1/returns/list", body)
+        if r.status_code == 403:
+            log.warning("Озон возвраты: нет прав (403) — проверьте права Api-Key")
+            break
+        if r.status_code != 200:
+            raise RuntimeError(f"Озон возвраты ответил {r.status_code}: {r.text[:250]}")
+        data = r.json()
+        items_raw = data.get("returns") or []
+        for ret in items_raw:
+            rid = str(ret.get("id") or "")
+            if not rid or rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            st_obj = ret.get("status") if isinstance(ret.get("status"), dict) else {}
+            vis_obj = (ret.get("visual") or {}).get("status") if isinstance((ret.get("visual") or {}).get("status"), dict) else {}
+            sys_name = str(vis_obj.get("sys_name") or st_obj.get("sys_name") or "").strip()
+            disp_name = str(vis_obj.get("display_name") or st_obj.get("display_name") or "").strip()
+            ready = sys_name == "ArrivedAtReturnPlace" or "пункте выдачи" in disp_name.lower()
+            status_ru = OZ_RET_STATUS_RU.get(sys_name) or (f"🔥 {disp_name}" if ready else (disp_name or sys_name or "—"))
+            rt = str(ret.get("type") or "")
+            prod = ret.get("product") or {}
+            offer_id = prod.get("offer_id") or ""
+            prod_name = logic.article_name(offer_id, prod.get("name") or "") if (offer_id or prod.get("name")) else "Товар"
+            qty = int(prod.get("quantity") or 1)
+            place = ret.get("place") or {}
+            pp_name = str(place.get("name") or "").strip()
+            pp_addr = str(place.get("address") or "").strip()
+            chg = str((ret.get("visual") or {}).get("change_moment") or ret.get("change_moment") or "")[:10]
+            out.append({
+                "id": f"oz:{rid}",
+                "source": "Озон",
+                "source_key": "oz",
+                "order_id": str(ret.get("posting_number") or ret.get("order_number") or rid),
+                "type": rt,
+                "type_ru": OZ_RET_TYPE_RU.get(rt, "Возврат"),
+                "status": sys_name,
+                "status_ru": status_ru,
+                "items": [f"{prod_name} ×{qty}"],
+                "pickup_name": pp_name,
+                "pickup_address": pp_addr,
+                "created": chg,
+                "updated": chg,
+                "ready": ready,
+            })
+            try:
+                last_id = max(last_id, int(ret.get("id") or 0))
+            except ValueError:
+                pass
+        if not data.get("has_next") or not items_raw:
+            break
+    out.sort(key=lambda x: (0 if x["ready"] else 1, x["updated"] or ""), reverse=False)
+    return out
+
+
+def poll_returns(notify) -> int:
+    """Уведомляет менеджеров, когда возврат Ozon прибыл в пункт выдачи (ArrivedAtReturnPlace)."""
+    rets = fetch_returns(days=90)
+    ready = [r for r in rets if r["ready"]]
+    raw = sheets.get_setting("oz_returns_ready_seen", max_age=0) or "[]"
+    try:
+        seen = set(json.loads(raw))
+    except Exception:
+        seen = set()
+    fresh = [r for r in ready if r["id"] not in seen]
+    if not fresh:
+        return 0
+    lines = ["↩️ Прибыли возвраты Озона — ждут в пункте выдачи:"]
+    for r in fresh[:15]:
+        it_text = ", ".join(r["items"]) if r["items"] else "товар не указан"
+        pp_text = " · ".join(x for x in (r["pickup_name"], r["pickup_address"]) if x)
+        lines.append(f"• {r['type_ru']} № {r['order_id']}: {it_text}" + (f"\n  📍 {pp_text}" if pp_text else ""))
+    if len(fresh) > 15:
+        lines.append(f"…и ещё {len(fresh) - 15}")
+    notify("\n".join(lines))
+    seen |= {r["id"] for r in fresh}
+    sheets.set_setting("oz_returns_ready_seen", json.dumps(sorted(seen)[-500:], ensure_ascii=False))
+    log.info("Озон: уведомление о %d готовых к забору возвратах", len(fresh))
+    return len(fresh)

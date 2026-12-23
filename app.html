@@ -340,7 +340,7 @@ body.chat.emoji main{padding-bottom:calc(400px + env(safe-area-inset-bottom))}
 .sheet textarea{width:100%;font:inherit;padding:12px;border-radius:12px;border:1px solid var(--line);
   background:var(--bg);color:var(--ink);min-height:110px;resize:vertical;margin-bottom:8px}
 /* ---------- чат в стиле мессенджера: обои, аватарки, пузыри с временем и галочками внутри */
-:root{--mine:linear-gradient(25deg,#3d5cf5 0%,#7d45e6 58%,#d9608a 112%)}
+:root{--mine:linear-gradient(135deg,#f5c400 0%,#d9a400 100%)}
 body.chat{background-color:var(--bg);background-size:220px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' fill='none' stroke='%23808080' stroke-opacity='.16' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M92 18v18M83 27h18M150 22l12 20h-24zM196 60q8-10 16 0t16 0M20 96l14 14M34 96l-14 14M78 84h22v22H78zM138 92a10 10 0 1 0 20 0M186 118v16M178 126h16M30 160a12 12 0 0 1 24 0q0 8-12 16q-12-8-12-16M96 150l8 8l14-16M150 156h26M150 166h18M196 176a8 8 0 1 0 .1 0M60 204q8-10 16 0t16 0M124 196l10 10M134 196l-10 10'/%3E%3C/svg%3E")}
 .chat-top{background:var(--card);border-bottom:1px solid var(--line);padding:8px 12px}
 .chat-head{display:flex;align-items:center;gap:10px;min-height:44px}
@@ -351,7 +351,7 @@ body.chat{background-color:var(--bg);background-size:220px;background-image:url(
 .cbk{position:relative;background:none;border:0;color:var(--ink);width:40px;height:44px;padding:0;cursor:pointer;flex:none;display:flex;align-items:center;justify-content:center}
 .cbk .dm-badge{position:absolute;top:0;left:20px;margin:0;font-size:11px;min-width:18px;height:18px;line-height:18px;padding:0 5px}
 .ava{width:40px;height:40px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;position:relative}
-.ava.all{background:linear-gradient(135deg,#3d8bf5,#5b5fe9)}
+.ava.all{background:linear-gradient(135deg,#f5c400,#c99600);color:#0a0a0a}
 .chat-list{gap:3px}
 .mrow{display:flex;align-items:flex-start;gap:8px}
 .mrow.mine{justify-content:flex-end}
@@ -359,7 +359,7 @@ body.chat{background-color:var(--bg);background-size:220px;background-image:url(
 .mrow .ava{width:34px;height:34px;font-size:14px}
 .mrow .ava.no{visibility:hidden;height:1px}
 .msg{max-width:min(80%,440px);align-self:auto;border:0;border-radius:18px;padding:7px 12px 6px;box-shadow:0 1px 1.5px rgba(0,0,0,.1);min-width:74px}
-.msg.mine{background:var(--mine);color:#fff;border-radius:18px;cursor:pointer}
+.msg.mine{background:var(--mine);color:#0a0a0a;border-radius:18px;cursor:pointer}
 .msg:not(.mine){cursor:pointer}
 .msg .who{display:flex;justify-content:space-between;align-items:baseline;gap:14px;font-size:14px;margin-bottom:1px;color:inherit}
 .msg .who small{font-size:12px;color:var(--muted);font-weight:400;white-space:nowrap}
@@ -367,31 +367,31 @@ body.chat{background-color:var(--bg);background-size:220px;background-image:url(
 .msg .txt{display:inline}
 .msg .tm{float:right;display:flex;align-items:center;gap:3px;margin:6px 0 0 12px;font-size:11px;color:var(--muted);white-space:nowrap;line-height:15px}
 .msg .tm i{margin:0;font-style:normal}
-.msg.mine .tm{color:rgba(255,255,255,.78)}
-.msg.mine a{color:#fff;text-decoration:underline}
-.msg.mine .q{border-left-color:#fff;background:rgba(255,255,255,.17)}
-.msg.mine .q b{color:#fff}
-.msg.mine .q span{color:rgba(255,255,255,.82)}
+.msg.mine .tm{color:rgba(10,10,10,.65)}
+.msg.mine a{color:#0a0a0a;text-decoration:underline}
+.msg.mine .q{border-left-color:#0a0a0a;background:rgba(0,0,0,.1)}
+.msg.mine .q b{color:#0a0a0a}
+.msg.mine .q span{color:rgba(10,10,10,.78)}
 .msg .ck{display:inline-flex;margin-left:1px}
 .msg .ck svg{display:block}
 .msg.big{background:none;box-shadow:none}
 .msg.mine.big .tm,.msg.big .tm{color:var(--muted)}
 .msg.cont{margin-top:0}
 .chat-day{background:rgba(0,0,0,.42);color:#fff;font-size:13px;padding:3px 12px;margin:10px 0 4px}
-.chat-new{margin:10px -16px 6px;padding:5px 0;text-align:center;font-size:13px;font-weight:600;color:var(--ink);background:color-mix(in srgb,#5b5fe9 26%,var(--card))}
+.chat-new{margin:10px -16px 6px;padding:5px 0;text-align:center;font-size:13px;font-weight:600;color:var(--ink);background:color-mix(in srgb,#f5c400 26%,var(--card))}
 .composer{background:var(--bg);border-top:0;padding:6px 8px 8px}
 .composer .in{background:var(--card);border-radius:24px;padding:3px 5px;gap:2px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .composer textarea{border:0;background:none;padding:11px 4px;min-height:44px;border-radius:0}
 .composer textarea:focus{border:0}
 .composer .ic,.composer button.ic.emo{width:40px;height:44px;border-radius:50%;background:none;color:var(--muted);border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
-.composer button.ic.emo.on{background:none;color:#5b5fe9}
-.composer #chat-go{width:40px;height:40px;margin:2px;background:var(--mine);color:#fff;display:flex;align-items:center;justify-content:center;padding:0}
+.composer button.ic.emo.on{background:none;color:var(--accent)}
+.composer #chat-go{width:40px;height:40px;margin:2px;background:var(--mine);color:#0a0a0a;display:flex;align-items:center;justify-content:center;padding:0}
 .composer #chat-go[hidden]{display:none}
 .chat-down{position:absolute;right:12px;top:-54px;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);
   display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;padding:0}
 .composer .chat-down{width:44px;height:44px;background:var(--card);color:var(--ink)}
 .chat-down[hidden]{display:none}
-.chat-down b{position:absolute;top:-7px;right:-3px;background:#5b5fe9;color:#fff;font-size:11px;min-width:19px;height:19px;line-height:19px;border-radius:10px;padding:0 5px}
+.chat-down b{position:absolute;top:-7px;right:-3px;background:var(--accent);color:#0a0a0a;font-size:11px;min-width:19px;height:19px;line-height:19px;border-radius:10px;padding:0 5px}
 .chat-down b:empty{display:none}
 .clist{background:var(--card);border-radius:16px;overflow:hidden;margin-bottom:10px}
 .clist .dm-row{margin:0;border:0;border-radius:0;background:none;border-top:1px solid var(--line);padding:11px 12px;cursor:pointer}
@@ -405,7 +405,7 @@ body{overflow-x:hidden;overflow-x:clip}  /* страница не тянется
 .clist .dm-row:active{background:var(--chip)}
 .clist .ava{width:48px;height:48px;font-size:19px}
 .clist .ava-on{border-color:var(--card)}
-.clist .dm-badge{background:#5b5fe9}
+.clist .dm-badge{background:var(--accent);color:#0a0a0a}
 /* ---------- нет связи: полоска под шапкой */
 .offbar{position:sticky;top:var(--hdr, 56px);z-index:4;background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--warn);
   padding:8px 14px;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600}
@@ -1535,37 +1535,32 @@ function drawManager(d){
       <div class="stat tap" onclick="ordersPage(true,{kind:'city',tab:'today',q:''})"><b>${d.city}</b><small>по городу</small></div></div>
     <div class="toolbar"><button class="btn" onclick="ordersPage(true,{q:''})">📊 Заказы</button>
       <button class="btn" onclick="deliveriesPage()">🚚 Доставки</button>
-      <button class="btn" onclick="stockPage()">📦 Остатки</button></div>
+      <button class="btn" onclick="stockPage()">📦 Остатки</button>
+      <button class="btn" onclick="ymReturnsPage()">↩️ Возвраты</button></div>
     ${d.site_new ? `<button class="btn big" style="width:100%;margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px" onclick="siteRequestsPage()">🌐 Заявки с сайта <span class="badge">${d.site_new}</span></button>` : ""}
     <button class="btn main big" style="width:100%;margin-top:8px" onclick="addOrderMenu()">➕ Добавить заказ</button>
     <button class="btn big" style="width:100%;margin-top:8px" onclick="refreshOrdersNow(this)">🔄 Обновить заказы</button>
-    <button class="btn big" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">↩️ Возвраты ЯМ</button>
     ${d.links.filter(l => !l.hidden).map(l => `<a class="btn" style="margin-top:8px" target="_blank" href="${esc(l.url)}">${esc(l.title)}</a>`).join("")}
     <button class="btn" style="width:100%;margin-top:8px" onclick="staffPage()">👥 Сотрудники · ${d.devices.length}</button>`;
   window._mgr = d;
 }
 
-async function ymReturnsPage(){
-  page("Возвраты ЯМ", `<div class="empty">Загружаю возвраты с Яндекс Маркета…</div>`);
-  let r;
-  try {
-    r = await call("/api/manager/ym-returns", {});
-  } catch (e) {
-    return page("Возвраты ЯМ", `<div class="card muted">Ошибка загрузки: ${esc(e.message || e)}</div>
-      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
-  }
-  if (!r.ok) {
-    return page("Возвраты ЯМ", `<div class="card muted">${esc(r.error || "Не удалось загрузить возвраты")}</div>
-      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
-  }
-  const list = r.returns || [];
+window._retFilter = "all";
+window._retData = null;
+function _renderReturnsPage(){
+  const r = window._retData || {returns: [], errors: []};
+  const all = r.returns || [];
+  const flt = window._retFilter || "all";
+  const list = flt === "all" ? all : all.filter(x => (x.source_key || "ym") === flt);
   const readyCount = list.filter(x => x.ready).length;
+  const errs = (r.errors || []).length ? `<div class="card muted" style="border-color:var(--warn)">${r.errors.map(esc).join("<br>")}</div>` : "";
   const body = list.length ? list.map(x => {
     const pp = [x.pickup_name, x.pickup_address].filter(Boolean).join(" · ");
+    const src = x.source || "ЯМ";
     return `<div class="card ${x.ready ? "late" : ""}">
       <div class="row" style="align-items:flex-start">
         <div class="grow">
-          <div class="title">${esc(x.type_ru)} № ${esc(x.order_id)}</div>
+          <div class="title">${esc(x.type_ru)} № ${esc(x.order_id)} <span class="badge" style="margin-left:4px">${esc(src)}</span></div>
           <div class="sub">${(x.items || []).map(esc).join("<br>") || "Товар не указан"}</div>
           ${pp ? `<div class="sub" style="margin-top:4px">📍 ${esc(pp)}</div>` : ""}
           ${x.updated || x.created ? `<div class="sub" style="margin-top:2px">Дата: ${esc(x.updated || x.created)}</div>` : ""}
@@ -1574,13 +1569,34 @@ async function ymReturnsPage(){
       </div>
     </div>`;
   }).join("") : `<div class="empty">Возвратов и невыкупов за последние 90 дней нет</div>`;
-  page("Возвраты ЯМ", `
+  page("Возвраты", `
+    <div class="seg" style="margin-bottom:8px">
+      <button class="${flt === "all" ? "on" : ""}" onclick="window._retFilter='all';_renderReturnsPage()">Все · ${all.length}</button>
+      <button class="${flt === "ym" ? "on" : ""}" onclick="window._retFilter='ym';_renderReturnsPage()">ЯМ · ${all.filter(x => (x.source_key || "ym") === "ym").length}</button>
+      <button class="${flt === "oz" ? "on" : ""}" onclick="window._retFilter='oz';_renderReturnsPage()">Озон · ${all.filter(x => x.source_key === "oz").length}</button>
+    </div>
     <div class="stats" style="grid-template-columns:1fr 1fr">
       <div class="stat"><b>${readyCount}</b><small>готовы к забору</small></div>
       <div class="stat"><b>${list.length}</b><small>всего за 90 дней</small></div>
     </div>
     <button class="btn" style="width:100%;margin:6px 0 10px" onclick="ymReturnsPage()">🔄 Обновить возвраты</button>
-    ${body}`);
+    ${errs}${body}`);
+}
+async function ymReturnsPage(){
+  page("Возвраты", `<div class="empty">Загружаю возвраты с Яндекс Маркета и Озона…</div>`);
+  let r;
+  try {
+    r = await call("/api/manager/returns", {});
+  } catch (e) {
+    return page("Возвраты", `<div class="card muted">Ошибка загрузки: ${esc(e.message || e)}</div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
+  }
+  if (!r.ok) {
+    return page("Возвраты", `<div class="card muted">${esc(r.error || "Не удалось загрузить возвраты")}</div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="ymReturnsPage()">🔄 Повторить</button>`);
+  }
+  window._retData = r;
+  _renderReturnsPage();
 }
 
 function staffPage(){
