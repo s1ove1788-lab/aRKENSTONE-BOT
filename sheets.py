@@ -852,22 +852,71 @@ def fix_shifted_rows() -> int:
     return len(data) // max(1, last - q + 1)
 
 
-@_locked
 def mark_delivered(order_nos: list) -> list:
-    """Пишет в столбец «Статус» отметку о доставке. Строки остаются в таблице, но пропадают из списков."""
+    """Пишет в столбец «Статус» отметку о доставке.
+    При PostgreSQL: мгновенно обновляет базу и кэш (~30 мс), а Google Таблицу и цвета обновляет в фоне."""
     wanted = set(order_nos)
-    marked = [r for r in read_orders(force=True) if r["order_no"] in wanted and not r["status"]]
-    rows = [r["row"] for r in marked]
-    if rows:
-        stamp = "Доставлен " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
-        col = _col_letter(layout()["status"])
-        orders_ws().batch_update(
-            [{"range": f"{col}{r}", "values": [[stamp]]} for r in rows],
-            value_input_option="RAW",
-        )
-        _invalidate()
-        safe_sync_colors()
-    return marked  # только те, что отмечены сейчас (повторное нажатие ничего не вернёт)
+    if not wanted:
+        return []
+    stamp = "Доставлен " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
+
+    def _sheet_write():
+        with write_lock:
+            lay = layout()
+            no_col = lay["order_no"]
+            st_col = lay["status"]
+            vals = orders_ws().get_all_values()
+            rows = []
+            for idx, v in enumerate(vals[1:], start=2):
+                ono = (v[no_col] if no_col < len(v) else "").strip()
+                st = (v[st_col] if st_col < len(v) else "").strip()
+                if ono in wanted and not st:
+                    rows.append(idx)
+            if rows:
+                col = _col_letter(st_col)
+                orders_ws().batch_update(
+                    [{"range": f"{col}{r}", "values": [[stamp]]} for r in rows],
+                    value_input_option="RAW",
+                )
+                safe_sync_colors()
+
+    if _pg_on():
+        import db
+        marked = []
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, order_no, raw_json FROM orders WHERE order_no = ANY(%s) AND COALESCE(TRIM(status), '') = ''",
+                    (list(wanted),),
+                )
+                found = cur.fetchall()
+                for oid, ono, raw in found:
+                    r = dict(raw if isinstance(raw, dict) else json.loads(raw))
+                    r["status"] = stamp
+                    cur.execute(
+                        "UPDATE orders SET status = %s, raw_json = %s::jsonb, updated_at = NOW() WHERE id = %s",
+                        (stamp, json.dumps(r, ensure_ascii=False), oid),
+                    )
+                    marked.append(r)
+            c.commit()
+        if marked:
+            _invalidate()
+            _mirror_async(_sheet_write, f"mark_delivered:{len(marked)}")
+        return marked
+
+    # Резервный путь (если PostgreSQL не подключён)
+    with write_lock:
+        marked = [r for r in read_orders(force=True) if r["order_no"] in wanted and not r["status"]]
+        rows = [r["row"] for r in marked]
+        if rows:
+            col = _col_letter(layout()["status"])
+            orders_ws().batch_update(
+                [{"range": f"{col}{r}", "values": [[stamp]]} for r in rows],
+                value_input_option="RAW",
+            )
+            _invalidate()
+            safe_sync_colors()
+        return marked  # только те, что отмечены сейчас (повторное нажатие ничего не вернёт)
 
 
 @_locked
