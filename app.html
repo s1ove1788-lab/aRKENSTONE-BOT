@@ -60,7 +60,12 @@ header{position:sticky;top:0;z-index:5;background:var(--bar);color:var(--bar-ink
   padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:12px;
   border-bottom:1px solid #1e1e1e}
 header.xmas{border-bottom:0}
-header h1{font:700 24px/1 var(--display);margin:0;flex:1;letter-spacing:1px;text-transform:uppercase;color:#f5c400}
+header h1{font:700 24px/1 var(--display);margin:0;flex:1;letter-spacing:1px;text-transform:uppercase;color:#f5c400;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-pill{flex:none;display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;
+  border:1px solid rgba(245,196,0,.45);background:rgba(245,196,0,.14);color:#f5c400;
+  font:700 13px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap}
+.wk-pill:active{transform:scale(.95)}
+.wk-pill[hidden]{display:none}
 /* ---------- новогодняя гирлянда в шапке (рисует xmasDraw, нажатиям не мешает) */
 header.xmas{padding-bottom:22px}
 header.xmas + main{padding-top:34px}  /* шарики висят ниже шапки — отодвигаем начало экрана */
@@ -486,6 +491,7 @@ td.n.sum{white-space:nowrap;padding-left:14px}
 <body>
 <header>
   <h1>ARKENSTONE</h1>
+  <button class="wk-pill" id="wk-sales" hidden onclick="wkSalesInfo()" aria-label="Продаж за неделю"></button>
   <div class="who" id="who"></div>
   <button class="iconbtn" id="bell" aria-label="Уведомления о заказах" onclick="bellOpen()" hidden><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b class="bdot" id="belldot"></b></button>
   <button class="iconbtn" id="theme" aria-label="Тема" onclick="themeForm()" style="display:flex;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
@@ -3756,8 +3762,34 @@ async function chatSend(){
   }
 }
 
+async function wkSalesLoad(){
+  try {
+    const r = await call("/api/week-sales", {});
+    if (!r || !r.ok) return;
+    window._wkSales = r;
+    const el = document.getElementById("wk-sales");
+    if (el) {
+      el.innerHTML = `🛏 ${r.count}`;
+      el.title = `Продаж за неделю (${r.week_start}–${r.week_end}): ${r.count} шт.`;
+      el.hidden = false;
+    }
+  } catch (e) {}
+}
+function wkSalesInfo(){
+  const r = window._wkSales;
+  if (!r) return;
+  sheet(`<h3>📊 Продажи за неделю</h3>
+    <div class="muted">Неделя: ${esc(r.week_start)} — ${esc(r.week_end)} · сбрасывается каждый понедельник в 00:01 МСК</div>
+    <div class="stats" style="grid-template-columns:1fr 1fr;margin:10px 0">
+      <div class="stat"><b>${r.delivered}</b><small>доставлено шт.</small></div>
+      <div class="stat"><b>${r.ordered}</b><small>в отгрузке за неделю</small></div>
+    </div>
+    <button class="btn" style="width:100%" onclick="closeSheet()">Закрыть</button>`);
+}
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 boot();
+setTimeout(wkSalesLoad, 1200);
+setInterval(wkSalesLoad, 5 * 60 * 1000);
 </script>
 </body>
 </html>
