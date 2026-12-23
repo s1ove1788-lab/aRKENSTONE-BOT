@@ -1299,6 +1299,7 @@ async function journalPage(shop, dFrom, dTo){
     return page(title, `<div class="card muted">${esc(r.error || "Не удалось загрузить журнал")}</div>`);
   }
   const days = r.days || [];
+  window._jnLast = {shop, title, dFrom: dFrom || "", dTo: dTo || "", days};
   const totalPlus = days.reduce((a, d) => a + (d.total_plus || 0), 0);
   const fmtD = s => {
     const p = (s || "").split("-");
@@ -1329,13 +1330,43 @@ async function journalPage(shop, dFrom, dTo){
         <button onclick="const[a,b]=_jnRange(30);journalPage('${shop}',a,b)">30 дней</button>
         <button onclick="journalPage('${shop}','','')">Всё время</button>
       </div>
-      <button class="btn main" style="width:100%" onclick="journalPage('${shop}',document.getElementById('jn-from').value,document.getElementById('jn-to').value)">Показать</button>
+      <div class="actions" style="margin-top:0">
+        <button class="btn main" onclick="journalPage('${shop}',document.getElementById('jn-from').value,document.getElementById('jn-to').value)">Показать</button>
+        <button class="btn" ${days.length ? "" : "disabled"} onclick="journalExportCsv()">⬇️ Выгрузить CSV</button>
+      </div>
     </div>
     <div class="stats" style="grid-template-columns:1fr 1fr;margin-bottom:8px">
       <div class="stat"><b>${days.length}</b><small>дней с записями</small></div>
       <div class="stat"><b>+${totalPlus}</b><small>всего добавлено шт.</small></div>
     </div>
     ${body}`);
+}
+function _csvCell(v){
+  let s = String(v == null ? "" : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;  // защита от формульной инъекции в Excel
+  return `"${s.replace(/"/g, '""')}"`;
+}
+function journalExportCsv(){
+  const st = window._jnLast;
+  if (!st || !st.days || !st.days.length) return toast("Нет данных для выгрузки");
+  const lines = ["\uFEFFДата;Время;Позиция;Количество;Кто"];
+  for (const d of st.days) {
+    const p = (d.date || "").split("-");
+    const fd = p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : (d.date || "");
+    for (const x of (d.items || [])) {
+      lines.push([fd, x.time || "", x.name || "", x.delta, x.who || ""].map(_csvCell).join(";"));
+    }
+  }
+  const blob = new Blob([lines.join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  const span = (st.dFrom || "all") + "_" + (st.dTo || "now");
+  a.href = URL.createObjectURL(blob);
+  a.download = `arkenstone_${st.shop}_${span}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast("CSV-файл скачан");
 }
 
 function podstolyaBlock(pd, shop, title){
