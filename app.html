@@ -292,7 +292,11 @@ nav.lots button span{font-size:20px}
 .reply-bar .grow,.photo-bar .grow{flex:1;min-width:0;font-size:14px}
 .reply-bar b{color:var(--accent);display:block;font-size:13px}
 .reply-bar span,.photo-bar span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-.photo-bar img{width:52px;height:52px;object-fit:cover;border-radius:8px}
+.photo-bar img{width:48px;height:48px;object-fit:cover;border-radius:8px;flex:none}
+.photo-strip{display:flex;gap:6px;overflow-x:auto;align-items:center;flex:1;min-width:0;scrollbar-width:none}
+.photo-strip::-webkit-scrollbar{display:none}
+.photo-th{position:relative;flex:none}
+.photo-th button{position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:50%;border:0;background:rgba(0,0,0,.78);color:#fff;font-size:12px;line-height:18px;padding:0;cursor:pointer}
 .xbtn,.composer button.xbtn{background:none;border:0;color:var(--muted);font-size:24px;cursor:pointer;width:auto;height:auto;padding:0 6px;border-radius:0}
 .msg .q{border-left:3px solid var(--accent);background:rgba(127,127,127,.1);border-radius:6px;padding:4px 8px;margin:2px 0 6px;font-size:14px;cursor:pointer}
 .msg .q b{display:block;color:var(--accent);font-size:13px}
@@ -3228,13 +3232,13 @@ function chatOpen(){
       `<button data-g="${i}" onclick="emojiTab(${i})">${g[0]}</button>`).join("")}</div><div class="emoji-grid" id="emoji-grid"></div></div>
     <div class="reply-bar" id="reply-bar" hidden><div class="grow"><b id="reply-name"></b><span id="reply-text"></span></div>
       <button class="xbtn" onclick="chatReply(0)" aria-label="Отменить ответ">×</button></div>
-    <div class="photo-bar" id="photo-bar" hidden><img id="photo-prev" alt=""><div class="grow"><b>Фото</b><span>Можно добавить подпись и отправить</span></div>
-      <button class="xbtn" onclick="photoClear()" aria-label="Убрать фото">×</button></div>
+    <div class="photo-bar" id="photo-bar" hidden><div class="photo-strip" id="photo-strip"></div>
+      <button class="xbtn" onclick="photoClear()" aria-label="Убрать все фото">×</button></div>
     <div class="in" style="position:relative">
     <button class="chat-down" id="chat-down" hidden onclick="chatBottom()" aria-label="К последним сообщениям">${IC.down}<b></b></button>
     <button class="ic emo" id="chat-emo" aria-label="Эмодзи" onclick="emojiToggle()">${IC.smile}</button>
     <textarea id="chat-in" rows="1" maxlength="1000" placeholder="Сообщение" enterkeyhint="send"></textarea>
-    <label class="ic" aria-label="Фото">${IC.clip}<input type="file" accept="image/*" hidden onchange="photoPick(this)"></label>
+    <label class="ic" aria-label="Фото">${IC.clip}<input type="file" accept="image/*" multiple hidden onchange="photoPick(this)"></label>
     <button id="chat-go" aria-label="Отправить" hidden>${IC.send}</button></div></div>`);
   const ta = $("#chat-in");
   let draft = ""; try { draft = localStorage.getItem(draftKey()) || ""; } catch(e) {}
@@ -3246,7 +3250,7 @@ function chatOpen(){
   };
   $("#chat-go").onclick = chatSend;
   if (chat.reply) chatReply(chat.reply);
-  if (chat.photo) { $("#photo-prev").src = URL.createObjectURL(chat.photo); $("#photo-bar").hidden = false; }
+  photoRender();
   ta.onfocus = () => { if ("ontouchstart" in window && !$("#emoji").hidden) emojiToggle(); };
   // Высоту панели ввода (черновик/ответ/фото уже учтены выше) резервируем ДО отрисовки ленты и прокрутки к низу.
   // Раньше отступ ставился только через ResizeObserver, уже ПОСЛЕ прокрутки — и чат открывался так,
@@ -3261,7 +3265,7 @@ function chatOpen(){
   chatPoll();
 }
 /* Кнопка «отправить» появляется, когда есть что отправлять, — как в мессенджерах */
-function goSync(){ const b = $("#chat-go"), ta = $("#chat-in"); if (b && ta) b.hidden = !(ta.value.trim() || chat.photo); }
+function goSync(){ const b = $("#chat-go"), ta = $("#chat-in"); if (b && ta) b.hidden = !(ta.value.trim() || (chat.photos && chat.photos.length)); }
 /* Кнопка «вниз»: видна, когда лента прокручена вверх; на ней — сколько сообщений пришло за это время */
 function downSync(){
   const b = document.getElementById("chat-down"); if (!b) return;
@@ -3503,21 +3507,45 @@ function viewPhoto(src){
   v.addEventListener("click", e => { if (!("ontouchstart" in window) && e.target === v) v.remove(); });
 }
 /* фото уменьшаем на телефоне до 1600 px — быстрее грузится и меньше места на сервере */
-async function photoPick(input){
-  const f = input.files && input.files[0]; input.value = "";
-  if (!f) return;
-  if (!/^image\//.test(f.type)) return toast("Это не фото");
-  try {
-    const bmp = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = URL.createObjectURL(f); });
-    const k = Math.min(1, 1600 / Math.max(bmp.naturalWidth, bmp.naturalHeight));
-    const c = document.createElement("canvas"); c.width = Math.round(bmp.naturalWidth * k); c.height = Math.round(bmp.naturalHeight * k);
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); URL.revokeObjectURL(bmp.src);
-    chat.photo = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.82));
-  } catch(e) { chat.photo = f.size <= 8e6 ? f : null; if (!chat.photo) return toast("Фото слишком большое"); }
-  $("#photo-prev").src = URL.createObjectURL(chat.photo); $("#photo-bar").hidden = false; goSync();
-  window.scrollTo(0, document.body.scrollHeight);
+const MAX_CHAT_PHOTOS = 5;
+function photoRender(){
+  const bar = $("#photo-bar"), strip = $("#photo-strip");
+  if (!bar || !strip) return;
+  const list = chat.photos || [];
+  if (!list.length) { strip.innerHTML = ""; bar.hidden = true; goSync(); return; }
+  strip.innerHTML = list.map((b, i) => `<div class="photo-th"><img src="${URL.createObjectURL(b)}" alt=""><button onclick="photoDel(${i})" aria-label="Убрать">×</button></div>`).join("")
+    + `<div style="font-size:12px;color:var(--muted);white-space:nowrap;padding:0 4px">${list.length}/${MAX_CHAT_PHOTOS}</div>`;
+  bar.hidden = false;
+  goSync();
 }
-function photoClear(){ chat.photo = null; const b = $("#photo-bar"); if (b) b.hidden = true; goSync(); }
+function photoDel(i){
+  if (!chat.photos) return;
+  chat.photos.splice(i, 1);
+  photoRender();
+}
+async function photoPick(input){
+  const files = Array.from((input.files || [])); input.value = "";
+  if (!files.length) return;
+  chat.photos = chat.photos || [];
+  let added = 0;
+  for (const f of files) {
+    if (chat.photos.length >= MAX_CHAT_PHOTOS) { toast(`Максимум ${MAX_CHAT_PHOTOS} фото за раз`); break; }
+    if (!/^image\//.test(f.type)) { toast("Можно прикреплять только фото"); continue; }
+    let blob = null;
+    try {
+      const bmp = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = URL.createObjectURL(f); });
+      const k = Math.min(1, 1600 / Math.max(bmp.naturalWidth, bmp.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(bmp.naturalWidth * k); c.height = Math.round(bmp.naturalHeight * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); URL.revokeObjectURL(bmp.src);
+      blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.82));
+    } catch(e) { blob = f.size <= 8e6 ? f : null; }
+    if (!blob) { toast("Фото слишком большое"); continue; }
+    chat.photos.push(blob);
+    added++;
+  }
+  if (added) { photoRender(); window.scrollTo(0, document.body.scrollHeight); }
+}
+function photoClear(){ chat.photos = []; chat.photo = null; photoRender(); }
 
 /* ------------------------------ личные сообщения: список людей */
 const LIST_TOP = `<div class="chat-top"><div class="chat-head"><b class="ttl">Чаты</b></div></div>`;
@@ -3583,36 +3611,42 @@ function dmOpen(code){
 }
 
 async function chatSend(){
-  const ta = $("#chat-in"), text = ta.value.trim(), room = chat, photo = room.photo, reply = room.reply || 0;
-  if (!text && !photo) return;
+  const ta = $("#chat-in"), text = ta.value.trim(), room = chat, photos = (room.photos || []).slice(), reply = room.reply || 0;
+  if (!text && !photos.length) return;
   // в ленту сразу, с часиками; поле ввода очищается — можно писать следующее, не дожидаясь сервера
-  const p = {tmp: "t" + Date.now() + Math.random().toString(36).slice(2, 6), text, photo: !!photo};
+  const p = {tmp: "t" + Date.now() + Math.random().toString(36).slice(2, 6), text, photo: photos.length > 0};
   (room.pending = room.pending || []).push(p);
   ta.value = ""; grow(ta); try { localStorage.removeItem(draftKey()); } catch(e) {}
-  chatReply(0); if (photo) photoClear();
+  chatReply(0); if (photos.length) photoClear();
   room.newFrom = 0; const nm = document.getElementById("chat-new"); if (nm) nm.remove();
   goSync(); pendingSync(); window.scrollTo(0, document.body.scrollHeight);
   if (!("ontouchstart" in window) || $("#emoji").hidden) ta.focus();
+  let sentIdx = 0;
   try {
-    let r;
-    if (photo) {
-      const res = await fetch("/api/chat/photo", {method: "POST", body: photo,
-        headers: {"X-Token": TOKEN, "Content-Type": photo.type || "image/jpeg",
-                  "X-Caption": encodeURIComponent(text), "X-Reply": String(reply), "X-Peer": room.peer || ""}});
-      try { r = await res.json(); } catch(e) { r = {}; }
-      if (!res.ok || r.error) throw new Error(r.error || "Не получилось отправить фото");
+    let lastId = 0;
+    if (photos.length) {
+      for (let i = 0; i < photos.length; i++) {
+        const res = await fetch("/api/chat/photo", {method: "POST", body: photos[i],
+          headers: {"X-Token": TOKEN, "Content-Type": photos[i].type || "image/jpeg",
+                    "X-Caption": encodeURIComponent(i === 0 ? text : ""), "X-Reply": String(i === 0 ? reply : 0), "X-Peer": room.peer || ""}});
+        let r = {}; try { r = await res.json(); } catch(e) {}
+        if (!res.ok || r.error) throw new Error(r.error || "Не получилось отправить фото");
+        lastId = r.id;
+        sentIdx = i + 1;
+      }
     } else {
-      r = await call((room.peer ? "/api/dm" : "/api/chat") + "/send", {text, reply, peer: room.peer || ""});
+      const r = await call((room.peer ? "/api/dm" : "/api/chat") + "/send", {text, reply, peer: room.peer || ""});
+      lastId = r.id;
     }
-    p.real = r.id;
+    p.real = lastId;
     if (room === chat) { pendingSync(); if (!room.busy) chatPoll(room); }  // долгий запрос и так вернётся сразу
   } catch(e) {
     room.pending = room.pending.filter(x => x !== p);
     if (room === chat) {
       pendingSync();
-      if (!ta.value.trim()) { ta.value = text; grow(ta); }  // текст не теряем — можно нажать «Отправить» ещё раз
-      if (photo && !room.photo) { room.photo = photo; try { $("#ph-prev").src = URL.createObjectURL(photo); $("#ph-box").hidden = false; } catch(_) {} }
-      if (reply && !room.reply) { chatReply(reply); }
+      if (!sentIdx && !ta.value.trim()) { ta.value = text; grow(ta); }  // текст не теряем — можно нажать «Отправить» ещё раз
+      if (photos.length > sentIdx) { room.photos = (room.photos || []).concat(photos.slice(sentIdx)); photoRender(); }
+      if (!sentIdx && reply && !room.reply) { chatReply(reply); }
       goSync();
     }
     toast(e.message);
