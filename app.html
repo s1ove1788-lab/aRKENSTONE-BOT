@@ -69,7 +69,19 @@ header.xmas + main{padding-top:34px}  /* шарики висят ниже шап
 .xmas-svg .ball{transform-box:fill-box;transform-origin:50% 0;animation:swing 3.2s ease-in-out infinite}
 @keyframes twinkle{0%,100%{opacity:1;filter:drop-shadow(0 0 3px currentColor)}50%{opacity:.35;filter:none}}
 @keyframes swing{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
-@media (prefers-reduced-motion: reduce){.xmas-svg .bulb,.xmas-svg .ball{animation:none}}
+@media (prefers-reduced-motion: reduce){.xmas-svg .bulb,.xmas-svg .ball,.xmas-snow i{animation:none}}
+/* ---------- лёгкий падающий снежок (включается вместе с гирляндой, кликам не мешает) */
+.xmas-snow{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.xmas-snow i{position:absolute;top:-12px;border-radius:50%;background:#fff;opacity:.28;
+  animation:snowFall linear infinite;will-change:transform}
+@keyframes snowFall{
+  0%{transform:translate3d(0,-10px,0)}
+  50%{transform:translate3d(14px,52vh,0)}
+  100%{transform:translate3d(-10px,106vh,0)}
+}
+:root:not([data-theme="dark"]) .xmas-snow i{background:#94a3b8;opacity:.22}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .xmas-snow i{background:#fff;opacity:.28}}
+main{position:relative;z-index:2}
 header .who{font-size:13px;opacity:.75}
 .iconbtn{background:none;border:0;color:inherit;font-size:22px;padding:4px 6px;cursor:pointer}
 main{padding:16px 16px calc(96px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
@@ -874,10 +886,20 @@ function hdrVar(){  // высота верхней панели — под не�
 function xmasDraw(){
   const h = document.querySelector("header"); if (!h) return;
   h.querySelector(".xmas-svg")?.remove();
+  document.querySelector(".xmas-snow")?.remove();
   h.classList.toggle("xmas", xmasOn());
   document.body.classList.toggle("xmas", xmasOn());
   hdrVar();
   if (!xmasOn()) return;
+  const flakes = Array.from({length: 22}, (_, i) => {
+    const left = ((i * 37 + 11) % 100).toFixed(1);
+    const size = (2.2 + (i % 4) * 1.1).toFixed(1);
+    const dur = (11 + (i % 6) * 2.6).toFixed(1);
+    const delay = (-(i * 1.7) % 16).toFixed(1);
+    const op = (0.14 + (i % 4) * 0.08).toFixed(2);
+    return `<i style="left:${left}%;width:${size}px;height:${size}px;opacity:${op};animation-duration:${dur}s;animation-delay:${delay}s"></i>`;
+  }).join("");
+  document.body.insertAdjacentHTML("afterbegin", `<div class="xmas-snow" aria-hidden="true">${flakes}</div>`);
   const W = h.clientWidth, step = 34, n = Math.max(4, Math.round(W / step)), dx = W / n;
   const colors = ["#ff4d4d", "#ffd23f", "#4ade80", "#4fa3ff", "#ff7ad9"];
   let wire = `M 0 6`, bulbs = "";

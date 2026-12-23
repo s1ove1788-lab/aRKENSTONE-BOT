@@ -222,8 +222,11 @@ def russia_groups(items: list) -> list:
     for o, late in items:
         if is_city(o):
             continue
-        key = f"{o['channel']}|{o['phone']}"
-        g = groups.setdefault(key, {"key": key, "channel": o["channel"], "shipment": o["phone"],
+        ch = (o["channel"] or "").strip()
+        is_oz_pek = "пэк" in ch.lower() and "оз" in ch.lower()
+        key = f"{ch}|__ALL__" if is_oz_pek else f"{ch}|{o['phone']}"
+        ship = "" if is_oz_pek else o["phone"]
+        g = groups.setdefault(key, {"key": key, "channel": ch, "shipment": ship,
                                     "orders": [], "late": False})
         g["orders"].append(o)
         g["late"] = g["late"] or late
