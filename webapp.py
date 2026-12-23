@@ -3643,56 +3643,6 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                         except Exception:
                             log.exception("Не смог уведомить менеджеров о попутной отгрузке")
                 return 200, {"ok": True, "message": "\n".join(msgs)}
-            if path == "/api/prod/blanks":
-                return blanks_post(body, who)
-            if path == "/api/prod/pack":
-                return pack_post(body, who)
-            delta = _int(body.get("delta"), 0)
-            if not delta or abs(delta) > 999:
-                return 400, {"error": "Укажите количество"}
-            if path == "/api/prod/stock":
-                code = str(body.get("code") or "")
-                if code not in config.STOCK_CODES:
-                    return 400, {"error": "Нет такого размера"}
-                msg = _deps["stock"](code, delta, f"{who} (приложение)")
-                _log_prod("paint", "bed", f"Кровать {logic.code_name(code)}", delta, who)
-                return 200, {"ok": True, "message": msg}
-            if path == "/api/prod/legs":
-                height = _int(body.get("height"), 0)
-                kind = "painted" if body.get("kind") == "painted" else "welded"
-                if height not in sheets.legs_get(kind):
-                    return 400, {"error": "Нет такой высоты ножек"}
-                color = {"black": "04", "white": "06"}.get(body.get("color"), "")
-                try:
-                    new = sheets.legs_add(height, delta, kind, color)
-                except ValueError as e:
-                    return 400, {"error": str(e)}
-                title = "Окрашенные ножки" if kind == "painted" else "Ножки"
-                cname = {"04": " чёрные", "06": " белые"}.get(color, "")
-                msg = f"✅ {title} {height}{cname}: {'+' if delta > 0 else ''}{delta} → теперь {new} шт."
-                if kind == "painted" and delta > 0:  # покрасили — столько же уходит из сваренных
-                    try:
-                        left = sheets.legs_add(height, -delta, "welded")
-                        msg += f"\n🔩 Сваренных ножек {height} списано {delta}, осталось {left} шт."
-                    except Exception:
-                        log.exception("Приложение: не смог списать сваренные ножки")
-                log.info("Приложение: %s %s %+d -> %d (%s)", title, height, delta, new, who)
-                _log_prod("paint" if kind == "painted" else "weld", "legs", f"{title} {height}{cname}", delta, who)
-                return 200, {"ok": True, "message": msg}
-            if path == "/api/prod/podstolya":
-                shop = str(body.get("shop") or "").strip()
-                article = str(body.get("article") or "").strip()
-                try:
-                    return 200, podstolya_change(shop, article, delta, who)
-                except ValueError as e:
-                    return 400, {"error": str(e)}
-            if path == "/api/prod/frames":
-                width = _int(body.get("width"), 0)
-                if width not in sheets.frame_widths():
-                    return 400, {"error": "Нет такого размера"}
-                msg = "✅ " + "\n".join(_deps["frames"]([(width, delta)], f"{who} (приложение)"))
-                _log_prod("weld", "frame", f"Каркас {width}", delta, who)
-                return 200, {"ok": True, "message": msg}
             if path == "/api/prod/journal":
                 shop = str(body.get("shop") or "").strip()
                 if shop not in ("weld", "paint", "blanks", "pack"):
@@ -3745,6 +3695,56 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                     for d, items in sorted(by_day.items(), reverse=True)
                 ]
                 return 200, {"ok": True, "shop": shop, "days": days_out, "count": len(entries)}
+            if path == "/api/prod/blanks":
+                return blanks_post(body, who)
+            if path == "/api/prod/pack":
+                return pack_post(body, who)
+            delta = _int(body.get("delta"), 0)
+            if not delta or abs(delta) > 999:
+                return 400, {"error": "Укажите количество"}
+            if path == "/api/prod/stock":
+                code = str(body.get("code") or "")
+                if code not in config.STOCK_CODES:
+                    return 400, {"error": "Нет такого размера"}
+                msg = _deps["stock"](code, delta, f"{who} (приложение)")
+                _log_prod("paint", "bed", f"Кровать {logic.code_name(code)}", delta, who)
+                return 200, {"ok": True, "message": msg}
+            if path == "/api/prod/legs":
+                height = _int(body.get("height"), 0)
+                kind = "painted" if body.get("kind") == "painted" else "welded"
+                if height not in sheets.legs_get(kind):
+                    return 400, {"error": "Нет такой высоты ножек"}
+                color = {"black": "04", "white": "06"}.get(body.get("color"), "")
+                try:
+                    new = sheets.legs_add(height, delta, kind, color)
+                except ValueError as e:
+                    return 400, {"error": str(e)}
+                title = "Окрашенные ножки" if kind == "painted" else "Ножки"
+                cname = {"04": " чёрные", "06": " белые"}.get(color, "")
+                msg = f"✅ {title} {height}{cname}: {'+' if delta > 0 else ''}{delta} → теперь {new} шт."
+                if kind == "painted" and delta > 0:  # покрасили — столько же уходит из сваренных
+                    try:
+                        left = sheets.legs_add(height, -delta, "welded")
+                        msg += f"\n🔩 Сваренных ножек {height} списано {delta}, осталось {left} шт."
+                    except Exception:
+                        log.exception("Приложение: не смог списать сваренные ножки")
+                log.info("Приложение: %s %s %+d -> %d (%s)", title, height, delta, new, who)
+                _log_prod("paint" if kind == "painted" else "weld", "legs", f"{title} {height}{cname}", delta, who)
+                return 200, {"ok": True, "message": msg}
+            if path == "/api/prod/podstolya":
+                shop = str(body.get("shop") or "").strip()
+                article = str(body.get("article") or "").strip()
+                try:
+                    return 200, podstolya_change(shop, article, delta, who)
+                except ValueError as e:
+                    return 400, {"error": str(e)}
+            if path == "/api/prod/frames":
+                width = _int(body.get("width"), 0)
+                if width not in sheets.frame_widths():
+                    return 400, {"error": "Нет такого размера"}
+                msg = "✅ " + "\n".join(_deps["frames"]([(width, delta)], f"{who} (приложение)"))
+                _log_prod("weld", "frame", f"Каркас {width}", delta, who)
+                return 200, {"ok": True, "message": msg}
 
     if method == "POST" and path.startswith("/api/keeper/") and "keeper" in tabs:
         kind = body.get("kind")
