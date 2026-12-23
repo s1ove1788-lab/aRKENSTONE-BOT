@@ -1093,6 +1093,7 @@ function drawWeld(d){
     </table></div>
     ${legsBlock(d.legs, "welded", "Сваренные ножки · штучно", "")}
     ${podstolyaBlock(d.podstolya, "weld", "🪑 Подстолья (столы)")}
+    <button class="btn" style="width:100%;margin-top:8px" onclick="journalPage('weld')">📋 Таблица сваренных каркасов</button>
     <div class="muted" style="margin:6px 4px">Нажмите на нужный размер, чтобы добавить или убрать. «Сварить» = нужно по заказам − уже покрашено − уже сварено. «Загот.» — на сколько каркасов хватает заготовок.
     Сваренный каркас сам списывает заготовки: ${Object.entries(d.blanks.bom || {}).map(([n, k]) => `${n.toLowerCase()} ×${k}`).join(", ")}.</div>`;
 }
@@ -1137,7 +1138,8 @@ function drawPaint(d){
       <tr><th>Кровать</th><th class="n">Есть</th><th class="n">Нужно</th><th class="n">Не хват.</th></tr>${rows}</table></div>
     <div class="muted" style="margin:6px 4px">Нажмите на нужную кровать, чтобы добавить или убрать. Добавленные кровати сами списываются со сваренных каркасов.</div>
     ${legsBlock(d.legs_painted || [], "painted", "Окрашенные ножки · штучно", "")}
-    ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы)")}`;
+    ${podstolyaBlock(d.podstolya, "paint", "🪑 Подстолья (столы)")}
+    <button class="btn" style="width:100%;margin-top:8px" onclick="journalPage('paint')">📋 Таблица покраски</button>`;
 }
 
 function shortText(e){
@@ -1163,6 +1165,7 @@ function drawBlanks(d){
     </table></div>
     <div class="muted" style="margin:6px 4px">Левая и правая ответка, длинная с ногой и длинная глухая у всех размеров одинаковы: 4 детали = 1 кровать любого размера, поэтому они считаются отдельно.
     Поперечные у каждого размера свои. Нажмите на строку — откроется, каких деталей сколько есть и сколько не хватает.</div>
+    <button class="btn" style="width:100%;margin-top:8px" onclick="journalPage('blanks')">📋 Таблица заготовок</button>
     <button class="btn" style="width:100%;margin-top:6px" onclick="blanksAll()">📦 Все остатки заготовок</button>`;
 }
 
@@ -1254,6 +1257,7 @@ function drawPack(d){
       <tr><th>Площадка</th><th>Кровать</th><th class="n">Шт</th></tr>
       ${p.lines.map(x => `<tr class="${lackKeys.has(x.key) ? "short" : ""}"><td>${esc(x.channel)}</td><td>${esc(x.name)}</td><td class="n">${x.qty}</td></tr>`).join("")}
     </table></div>` : `<div class="card muted">${p.shipped ? "Всё, что было на сегодня, отгружено ✅" : "На сегодня отгрузок нет"}</div>`}
+    ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы)")}
     ${status}
     ${ship}
     <h2>Склад в упаковке · ${p.black + p.white} шт.</h2>
@@ -1262,8 +1266,76 @@ function drawPack(d){
       ${p.stock.map(x => `<tr class="tap" onclick="packForm('${x.key}')"><td>${esc(x.name)}</td><td class="n">${x.qty}</td></tr>`).join("")}
     </table>` : `<div class="muted" style="padding:8px 0">Пока пусто — внесите упакованные кровати кнопкой выше.</div>`}</div>
     <div class="muted" style="margin:6px 4px">Чёрных: ${p.black} · Белых: ${p.white}. «Кровати отгружены» вписывает отгрузку в таблицу и убирает эти кровати со склада в упаковке.</div>
-    <button class="btn" style="width:100%;margin-top:6px" onclick="shipLog()">📋 Таблица отгрузки</button>
-    ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы)")}`;
+    <button class="btn" style="width:100%;margin-top:8px" onclick="journalPage('pack')">📋 Таблица отгрузки</button>`;
+}
+
+const _JN_TITLES = {
+  weld: "Таблица сварки",
+  paint: "Таблица покраски",
+  blanks: "Таблица заготовок",
+  pack: "Таблица отгрузки",
+};
+function _jnIso(d){ return iso(d); }
+function _jnRange(days){
+  const to = new Date(), from = new Date();
+  if (days === 0) return ["", ""];
+  from.setDate(from.getDate() - (days - 1));
+  return [_jnIso(from), _jnIso(to)];
+}
+async function journalPage(shop, dFrom, dTo){
+  if (dFrom === undefined && dTo === undefined) {
+    [dFrom, dTo] = _jnRange(14);
+  }
+  const title = _JN_TITLES[shop] || "Журнал цеха";
+  page(title, `<div class="empty">Загружаю данные за выбранный период…</div>`);
+  let r;
+  try {
+    r = await call("/api/prod/journal", {shop, date_from: dFrom || "", date_to: dTo || ""});
+  } catch (e) {
+    return page(title, `<div class="card muted">Ошибка: ${esc(e.message || e)}</div>
+      <button class="btn" style="width:100%;margin-top:8px" onclick="journalPage('${shop}','${dFrom}','${dTo}')">🔄 Повторить</button>`);
+  }
+  if (!r.ok) {
+    return page(title, `<div class="card muted">${esc(r.error || "Не удалось загрузить журнал")}</div>`);
+  }
+  const days = r.days || [];
+  const totalPlus = days.reduce((a, d) => a + (d.total_plus || 0), 0);
+  const fmtD = s => {
+    const p = (s || "").split("-");
+    return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : s;
+  };
+  const body = days.length ? days.map(d => `<div class="card" style="padding:10px 12px">
+    <div class="row" style="margin-bottom:6px">
+      <b class="grow">${esc(fmtD(d.date))}</b>
+      ${d.total_plus ? `<span class="badge">+${d.total_plus} шт.</span>` : ""}
+      ${d.total_minus ? `<span class="badge" style="color:var(--warn)">−${d.total_minus} шт.</span>` : ""}
+    </div>
+    <table>
+      ${(d.items || []).map(x => `<tr>
+        <td><b>${esc(x.name)}</b><div class="ch">${esc(x.who || "—")}${x.time ? ` · ${esc(x.time)}` : ""}</div></td>
+        <td class="n" style="white-space:nowrap;font-weight:700;color:${x.delta > 0 ? "var(--ink)" : "var(--warn)"}">${x.delta > 0 ? "+" : ""}${x.delta}</td>
+      </tr>`).join("")}
+    </table>
+  </div>`).join("") : `<div class="empty">За выбранный период записей нет</div>`;
+  page(title, `
+    <div class="card" style="padding:10px 12px">
+      <div class="row" style="gap:8px;margin-bottom:8px">
+        <div class="grow"><label class="l" style="margin-top:0">С</label><input id="jn-from" type="date" value="${esc(dFrom || "")}" style="margin:0"></div>
+        <div class="grow"><label class="l" style="margin-top:0">По</label><input id="jn-to" type="date" value="${esc(dTo || "")}" style="margin:0"></div>
+      </div>
+      <div class="seg" style="margin-bottom:8px">
+        <button onclick="const[a,b]=_jnRange(1);journalPage('${shop}',a,b)">Сегодня</button>
+        <button onclick="const[a,b]=_jnRange(7);journalPage('${shop}',a,b)">7 дней</button>
+        <button onclick="const[a,b]=_jnRange(30);journalPage('${shop}',a,b)">30 дней</button>
+        <button onclick="journalPage('${shop}','','')">Всё время</button>
+      </div>
+      <button class="btn main" style="width:100%" onclick="journalPage('${shop}',document.getElementById('jn-from').value,document.getElementById('jn-to').value)">Показать</button>
+    </div>
+    <div class="stats" style="grid-template-columns:1fr 1fr;margin-bottom:8px">
+      <div class="stat"><b>${days.length}</b><small>дней с записями</small></div>
+      <div class="stat"><b>+${totalPlus}</b><small>всего добавлено шт.</small></div>
+    </div>
+    ${body}`);
 }
 
 function podstolyaBlock(pd, shop, title){

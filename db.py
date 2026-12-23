@@ -160,6 +160,17 @@ CREATE TABLE IF NOT EXISTS sync_log (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS prod_log (
+    id          BIGSERIAL PRIMARY KEY,
+    shop        TEXT NOT NULL,
+    item_kind   TEXT NOT NULL,
+    item_name   TEXT NOT NULL,
+    delta       INTEGER NOT NULL,
+    who         TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_prod_log_shop_date ON prod_log(shop, created_at DESC);
+
 -- Таблицы из локального messages.sqlite3 (личные сообщения, лента уведомлений, права админов)
 CREATE TABLE IF NOT EXISTS dm (
     id          BIGINT PRIMARY KEY,
@@ -275,6 +286,49 @@ def snapshot_set(tab_name: str, values: list) -> None:
                     data,
                 )
         c.commit()
+
+
+def log_prod(shop: str, item_kind: str, item_name: str, delta: int, who: str = "") -> None:
+    """Записывает действие цеха в журнал prod_log."""
+    if not delta:
+        return
+    with conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                "INSERT INTO prod_log (shop, item_kind, item_name, delta, who) VALUES (%s, %s, %s, %s, %s)",
+                (shop, item_kind, item_name, int(delta), (who or "").strip()[:80]),
+            )
+        c.commit()
+
+
+def get_prod_log(shop: str, date_from: str = "", date_to: str = "", tz_name: str = "Europe/Moscow", limit: int = 1000) -> list:
+    """Возвращает записи журнала цеха за указанный период (включительно, в часовом поясе tz_name)."""
+    conds = ["shop = %s"]
+    params = [shop]
+    if date_from:
+        conds.append("(created_at AT TIME ZONE %s)::date >= %s::date")
+        params.extend([tz_name, date_from])
+    if date_to:
+        conds.append("(created_at AT TIME ZONE %s)::date <= %s::date")
+        params.extend([tz_name, date_to])
+    params.append(int(limit))
+    with conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                f"SELECT id, shop, item_kind, item_name, delta, who, "
+                f"to_char(created_at AT TIME ZONE %s, 'YYYY-MM-DD') AS d, "
+                f"to_char(created_at AT TIME ZONE %s, 'HH24:MI') AS t "
+                f"FROM prod_log WHERE {' AND '.join(conds)} "
+                f"ORDER BY created_at DESC LIMIT %s",
+                [tz_name, tz_name, *params],
+            )
+            return [
+                {
+                    "id": r[0], "shop": r[1], "kind": r[2], "name": r[3],
+                    "delta": int(r[4]), "who": r[5] or "", "date": r[6], "time": r[7],
+                }
+                for r in cur.fetchall()
+            ]
 
 
 def healthcheck() -> dict:

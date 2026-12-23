@@ -934,7 +934,17 @@ def podstolya_data(orders: list = None) -> dict:
     return {"models": PODSTOLYA_MODELS, "rows": rows, **by_shop}
 
 
-def podstolya_change(shop: str, article: str, delta: int) -> dict:
+def _log_prod(shop: str, item_kind: str, item_name: str, delta: int, who: str = "") -> None:
+    if not _pg_chat_on() or not delta:
+        return
+    try:
+        import db
+        db.log_prod(shop, item_kind, item_name, delta, who)
+    except Exception:
+        log.exception("Не удалось записать событие в prod_log (%s/%s)", shop, item_name)
+
+
+def podstolya_change(shop: str, article: str, delta: int, who: str = "") -> dict:
     if shop not in PODSTOLYA_SHOPS:
         raise ValueError("Неизвестный цех")
     if article not in {m["article"] for m in PODSTOLYA_MODELS}:
@@ -966,6 +976,7 @@ def podstolya_change(shop: str, article: str, delta: int) -> dict:
                 )
         c.commit()
     name = next(m["name"] for m in PODSTOLYA_MODELS if m["article"] == article)
+    _log_prod(shop, "podstolie", f"Подстолье {name}", delta, who)
     return {"ok": True, "message": f"🪑 {name}: {before} → {after} шт."}
 
 
@@ -3030,6 +3041,9 @@ def blanks_post(body: dict, who: str) -> tuple:
         return 400, {"error": "Впишите количество хотя бы у одной детали"}
     res = sheets.blanks_add(changes)
     sheets.blanks_refresh()
+    for w, name, dlt in changes:
+        lbl = f"{name} ({w})" if w else f"{name} (длинные)" if long_ else f"{name} (общие)"
+        _log_prod("blanks", "blank", lbl, dlt, who)
     where = "общие" if common else "длинные (для всех размеров)" if long_ else str(width)
     lines = [f"{name}: {before} → {after}" for _, name, before, after in res]
     log.info("Приложение: заготовки %s %s (%s): %s", "приход" if sign > 0 else "расход", where, who, "; ".join(lines))
@@ -3051,6 +3065,7 @@ def pack_post(body: dict, who: str) -> tuple:
     except ValueError as e:
         return 400, {"error": str(e)}
     log.info("Приложение: упаковка %s %+d -> %d (%s)", logic.pack_name(key), delta, after, who)
+    _log_prod("pack", "pack", logic.pack_name(key), delta, who)
     return 200, {"ok": True, "message": f"✅ В упаковке {logic.pack_name(key)}: {'+' if delta > 0 else ''}{delta} → теперь {after} шт."}
 
 
@@ -3556,9 +3571,14 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                 if body.get("skip_plan") and extra_rows:
                     pass
                 else:
+                    plan_lines = logic.minus_logged(logic.ship_lines(sheets.read_orders(), today), sheets.packship_rows(today))
                     msgs.append(_deps["shipped"](f"{who} (приложение)"))
+                    for pl in plan_lines:
+                        _log_prod("pack", "ship", f"Отгрузка: {pl['name']}", int(pl.get("qty") or 1), who)
                 if extra_rows:
                     sheets.packship_add(extra_rows, f"{who} (приложение)", today)
+                    for el in extra_rows:
+                        _log_prod("pack", "ship", f"Отгрузка (попутно): {el['name']}", int(el.get("qty") or 1), who)
                     need = {}
                     for l in extra_rows:
                         need[l["key"]] = need.get(l["key"], 0) + l["qty"]
@@ -3588,7 +3608,9 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                 code = str(body.get("code") or "")
                 if code not in config.STOCK_CODES:
                     return 400, {"error": "Нет такого размера"}
-                return 200, {"ok": True, "message": _deps["stock"](code, delta, f"{who} (приложение)")}
+                msg = _deps["stock"](code, delta, f"{who} (приложение)")
+                _log_prod("paint", "bed", f"Кровать {logic.code_name(code)}", delta, who)
+                return 200, {"ok": True, "message": msg}
             if path == "/api/prod/legs":
                 height = _int(body.get("height"), 0)
                 kind = "painted" if body.get("kind") == "painted" else "welded"
@@ -3609,19 +3631,74 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                     except Exception:
                         log.exception("Приложение: не смог списать сваренные ножки")
                 log.info("Приложение: %s %s %+d -> %d (%s)", title, height, delta, new, who)
+                _log_prod("paint" if kind == "painted" else "weld", "legs", f"{title} {height}{cname}", delta, who)
                 return 200, {"ok": True, "message": msg}
             if path == "/api/prod/podstolya":
                 shop = str(body.get("shop") or "").strip()
                 article = str(body.get("article") or "").strip()
                 try:
-                    return 200, podstolya_change(shop, article, delta)
+                    return 200, podstolya_change(shop, article, delta, who)
                 except ValueError as e:
                     return 400, {"error": str(e)}
             if path == "/api/prod/frames":
                 width = _int(body.get("width"), 0)
                 if width not in sheets.frame_widths():
                     return 400, {"error": "Нет такого размера"}
-                return 200, {"ok": True, "message": "✅ " + "\n".join(_deps["frames"]([(width, delta)], f"{who} (приложение)"))}
+                msg = "✅ " + "\n".join(_deps["frames"]([(width, delta)], f"{who} (приложение)"))
+                _log_prod("weld", "frame", f"Каркас {width}", delta, who)
+                return 200, {"ok": True, "message": msg}
+            if path == "/api/prod/journal":
+                shop = str(body.get("shop") or "").strip()
+                if shop not in ("weld", "paint", "blanks", "pack"):
+                    return 400, {"error": "Неизвестный цех"}
+                d_from = str(body.get("date_from") or "").strip()[:10]
+                d_to = str(body.get("date_to") or "").strip()[:10]
+                entries = []
+                if _pg_chat_on():
+                    try:
+                        import db
+                        entries = db.get_prod_log(shop, d_from, d_to, config.TIMEZONE)
+                    except Exception:
+                        log.exception("Приложение: не удалось прочитать prod_log (%s)", shop)
+                # Для «Таблицы отгрузки» добавляем также прежние записи из листа Google Таблицы (если их ещё нет в prod_log)
+                if shop == "pack":
+                    try:
+                        seen_days = {e["date"] for e in entries if e["kind"] == "ship"}
+                        for h in sheets.packship_log(today, days=180):
+                            raw_d = str(h.get("date") or "")  # формат DD.MM.YY или DD.MM.YYYY
+                            iso_d = ""
+                            parts = raw_d.split(".")
+                            if len(parts) == 3:
+                                yy = f"20{parts[2]}" if len(parts[2]) == 2 else parts[2]
+                                iso_d = f"{yy}-{parts[1].zfill(2)}-{parts[0].zfill(2)}"
+                            if not iso_d or iso_d in seen_days:
+                                continue
+                            if (d_from and iso_d < d_from) or (d_to and iso_d > d_to):
+                                continue
+                            for line in h.get("lines") or []:
+                                entries.append({
+                                    "id": 0, "shop": "pack", "kind": "ship",
+                                    "name": f"Отгрузка: {line.get('name') or ''}",
+                                    "delta": int(line.get("qty") or 1),
+                                    "who": h.get("who") or "",
+                                    "date": iso_d, "time": h.get("time") or "",
+                                })
+                    except Exception:
+                        log.exception("Приложение: не смог дочитать историю из листа отгрузок")
+                entries.sort(key=lambda e: (e.get("date") or "", e.get("time") or "", e.get("id") or 0), reverse=True)
+                by_day: dict = {}
+                for e in entries:
+                    by_day.setdefault(e["date"], []).append(e)
+                days_out = [
+                    {
+                        "date": d,
+                        "total_plus": sum(x["delta"] for x in items if x["delta"] > 0),
+                        "total_minus": sum(abs(x["delta"]) for x in items if x["delta"] < 0),
+                        "items": items,
+                    }
+                    for d, items in sorted(by_day.items(), reverse=True)
+                ]
+                return 200, {"ok": True, "shop": shop, "days": days_out, "count": len(entries)}
 
     if method == "POST" and path.startswith("/api/keeper/") and "keeper" in tabs:
         kind = body.get("kind")
