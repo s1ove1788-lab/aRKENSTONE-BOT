@@ -56,7 +56,7 @@ def mask(obj, key: str = ""):
 # --------------------------------------------------------------- запросы
 ACTIVE_STATUSES = {"awaiting_registration", "acceptance_in_progress", "awaiting_approve",
                    "awaiting_packaging", "awaiting_deliver"}  # ещё не отгружены
-COURIER_ACTIVE_STATUSES = {"delivering", "driver_pickup"}  # «Наш курьер»: уже в доставке
+COURIER_ACTIVE_STATUSES = {"delivering", "driver_pickup", "sent_by_seller"}  # «Наш курьер» (rFBS): уже в доставке / курьер в пути
 
 
 def _is_active(p: dict) -> bool:
