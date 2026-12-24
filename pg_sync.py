@@ -134,7 +134,90 @@ def sync_sqlite_to_pg() -> dict:
     return {"ok": True, "dm": len(dm_rows), "feed": len(feed), "admins": len(admins)}
 
 
+def export_pg_to_sheets() -> dict:
+    """Односторонняя выгрузка PostgreSQL -> Google Таблицы (раз в сутки в 00:00 МСК).
+    Google Таблицы НИЧЕГО не перезаписывают обратно в PostgreSQL."""
+    if not db.enabled():
+        return {"ok": False, "error": "DATABASE_URL не задан"}
+    import json
+    import config
+    exported = {}
+    # 1. Заказы (orders -> основной лист)
+    try:
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT raw_json FROM orders ORDER BY id ASC")
+                pg_orders = [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in cur.fetchall()]
+        ws = sheets.orders_ws()
+        lay = sheets.layout()
+        header = ws.row_values(1)
+        width = max(len(header), max(lay.values(), default=0) + 1)
+        rows = [header + [""] * (width - len(header))] if header else []
+        for o in pg_orders:
+            row = [""] * width
+            for key, col in lay.items():
+                if col < width:
+                    val = o.get(key, "")
+                    row[col] = "" if val is None else val
+            rows.append(row)
+        if rows:
+            with sheets.write_lock:
+                ws.clear()
+                ws.update(values=rows, range_name="A1", value_input_option="RAW")
+                sheets._colored.clear()
+        exported["orders"] = len(pg_orders)
+    except Exception:
+        log.exception("Ночная выгрузка orders -> Google Таблицы: ошибка")
+    # 2. Журнал цехов (prod_log -> лист «Журнал цехов»)
+    try:
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT to_char(created_at AT TIME ZONE %s, 'DD.MM.YYYY HH24:MI'), shop, item_kind, item_name, delta, who "
+                    "FROM prod_log ORDER BY created_at DESC LIMIT 5000",
+                    (config.TIMEZONE,),
+                )
+                pl_rows = cur.fetchall()
+        pws = sheets._tab("Журнал цехов", ["Дата и время", "Цех", "Тип", "Позиция", "Количество", "Кто"])
+        data = [["Дата и время", "Цех", "Тип", "Позиция", "Количество", "Кто"]] + [list(r) for r in pl_rows]
+        with sheets.write_lock:
+            pws.clear()
+            pws.update(values=data, range_name="A1", value_input_option="RAW")
+        exported["prod_log"] = len(pl_rows)
+    except Exception:
+        log.exception("Ночная выгрузка prod_log -> Google Таблицы: ошибка")
+    # 3. Остатки подстольев (podstolya_stock -> лист «Подстолья»)
+    try:
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("SELECT shop, article, qty, to_char(updated_at AT TIME ZONE %s, 'DD.MM.YYYY HH24:MI') FROM podstolya_stock ORDER BY shop, article", (config.TIMEZONE,))
+                ps_rows = cur.fetchall()
+        sws = sheets._tab("Подстолья", ["Цех", "Тип", "Количество", "Обновлено"])
+        data = [["Цех", "Тип", "Количество", "Обновлено"]] + [list(r) for r in ps_rows]
+        with sheets.write_lock:
+            sws.clear()
+            sws.update(values=data, range_name="A1", value_input_option="RAW")
+        exported["podstolya"] = len(ps_rows)
+    except Exception:
+        log.exception("Ночная выгрузка podstolya_stock -> Google Таблицы: ошибка")
+    log.info(
+        "PostgreSQL → Google Таблицы (ночная выгрузка): orders=%s, prod_log=%s, podstolya=%s",
+        exported.get("orders", "err"), exported.get("prod_log", "err"), exported.get("podstolya", "err"),
+    )
+    return {"ok": True, **exported}
+
+
+def _export_hour() -> int:
+    try:
+        return int(os.getenv("PG_EXPORT_HOUR", "0")) % 24
+    except ValueError:
+        return 0
+
+
 def _loop() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import config
     try:
         db.init_schema()
         info = db.healthcheck()
@@ -144,19 +227,28 @@ def _loop() -> None:
             _state.update(ok=False, last_error=str(e)[:200])
         log.exception("PostgreSQL: не удалось инициализировать схему")
     interval = _interval_sec()
-    time.sleep(15)  # быстро делаем первую синхронизацию после старта
+    last_export_day = None
+    time.sleep(15)
     while True:
         try:
             sync_sqlite_to_pg()
         except Exception:
             log.exception("PostgreSQL sqlite-sync: сбой")
+        # Односторонняя выгрузка PostgreSQL -> Google Таблицы строго 1 раз в сутки в PG_EXPORT_HOUR (по умолчанию 00:00 МСК).
+        # Чтение из Google Таблиц в PostgreSQL ОТКЛЮЧЕНО — база не перезаписывается таблицами!
         try:
-            sync_once()
+            now_msk = datetime.now(ZoneInfo(config.TIMEZONE))
+            if now_msk.hour == _export_hour() and now_msk.date() != last_export_day:
+                last_export_day = now_msk.date()
+                res = export_pg_to_sheets()
+                ts = now_msk.strftime("%d.%m.%Y %H:%M")
+                with _lock:
+                    _state.update(ok=bool(res.get("ok")), last_at=ts, last_error="")
         except Exception as e:
             with _lock:
                 _state.update(ok=False, last_error=str(e)[:200])
-            log.exception("PostgreSQL sync: сбой цикла")
-        time.sleep(interval)
+            log.exception("PostgreSQL ночная выгрузка в Google Таблицы: сбой")
+        time.sleep(min(interval, 300))
 
 
 def start() -> bool:
@@ -170,5 +262,5 @@ def start() -> bool:
             return False
         _started = True
     threading.Thread(target=_loop, daemon=True, name="pg-sync").start()
-    log.info("PostgreSQL: фоновая синхронизация включена (раз в %d мин.)", _interval_sec() // 60)
+    log.info("PostgreSQL: Google Таблицы отвязаны от чтения; ночная выгрузка в %02d:00 МСК", _export_hour())
     return True
