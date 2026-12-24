@@ -1870,6 +1870,9 @@ function orderEditForm(i){
     <label class="l">Адрес</label><input id="oe-address" value="${esc(r.address || "")}">
     <label class="l">Клиент</label><input id="oe-client" value="${esc(r.client || "")}">
     <label class="l">Комментарий</label><input id="oe-comment" value="${esc(r.comment || "")}">
+    <label class="l">Статус (пусто = в работе / не доставлен)</label>
+    <input id="oe-status" value="${esc(r.status || "")}" placeholder="Пусто = активный заказ">
+    ${r.status ? `<button class="btn" style="width:100%;margin-bottom:6px" onclick="document.getElementById('oe-status').value='';orderEditSave(${i},this)">↩️ Вернуть в работу (не доставлен)</button>` : ""}
     <div class="actions" style="margin-top:10px">
       <button class="btn" onclick="closeSheet()">Отмена</button>
       <button class="btn main" onclick="orderEditSave(${i},this)">Сохранить</button>
@@ -1883,7 +1886,8 @@ async function orderEditSave(i, btn){
     await call("/api/manager/order/edit", {order_no: r.order_no, fields: {
       size: v("oe-size"), color: v("oe-color"), qty: v("oe-qty"),
       ship: v("oe-ship"), delivery: v("oe-delivery"), phone: v("oe-phone"),
-      address: v("oe-address"), client: v("oe-client"), comment: v("oe-comment")
+      address: v("oe-address"), client: v("oe-client"), comment: v("oe-comment"),
+      status: v("oe-status")
     }});
     closeSheet(); toast("Заказ обновлён");
     window._orders = await call("/api/manager/orders");
