@@ -981,18 +981,39 @@ def podstolya_change(shop: str, article: str, delta: int, who: str = "") -> dict
 
 
 def week_sales(today: date) -> dict:
-    """Счётчик продаж/доставок за текущую неделю (ПН 00:00 — ВС 23:59 МСК).
+    """Счётчик новых заказов за текущую неделю (ПН 00:00 — ВС 23:59 МСК).
     Сбрасывается автоматически каждый понедельник в 00:00/00:01."""
     monday = today - timedelta(days=today.weekday())
     sunday = monday + timedelta(days=6)
+    new_orders = 0
     delivered = 0
-    ordered = 0
     for o in sheets.read_orders():
         st = (o.get("status") or "").strip()
         if "отмен" in st.lower():
             continue
         q = logic.qty(o)
-        # 1) Доставленные на этой неделе: «Доставлен ДД.ММ ЧЧ:ММ»
+        # 1) Новые заказы, созданные/пришедшие на текущей неделе (поле added: «DD.MM.YYYY HH:MM»)
+        added = (o.get("added") or "").strip()
+        if added:
+            m_add = re.search(r"(\d{2})\.(\d{2})(?:\.(\d{2,4}))?", added)
+            if m_add:
+                try:
+                    dd, mm = int(m_add.group(1)), int(m_add.group(2))
+                    if m_add.group(3):
+                        yy = int(m_add.group(3))
+                        yr = 2000 + yy if yy < 100 else yy
+                    else:
+                        yr = today.year
+                        if mm == 12 and today.month == 1:
+                            yr -= 1
+                        elif mm == 1 and today.month == 12:
+                            yr += 1
+                    d = date(yr, mm, dd)
+                    if monday <= d <= sunday:
+                        new_orders += q
+                except ValueError:
+                    pass
+        # 2) Доставленные на этой неделе: «Доставлен ДД.ММ ЧЧ:ММ»
         if st.lower().startswith("доставлен"):
             m = re.search(r"(\d{2})\.(\d{2})", st)
             if m:
@@ -1008,17 +1029,11 @@ def week_sales(today: date) -> dict:
                         delivered += q
                 except ValueError:
                     pass
-        # 2) Отгрузки/продажи с датой отгрузки на этой неделе
-        try:
-            rng = logic.parse_range(o.get("ship") or "", today)
-            if rng and not (rng[1] < monday or rng[0] > sunday):
-                ordered += q
-        except Exception:
-            pass
     return {
+        "count": new_orders,
+        "new_orders": new_orders,
+        "ordered": new_orders,
         "delivered": delivered,
-        "ordered": ordered,
-        "count": delivered,
         "week_start": monday.strftime("%d.%m"),
         "week_end": sunday.strftime("%d.%m"),
     }
@@ -3575,7 +3590,7 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
         if not nos or len(nos) > 60:
             return 400, {"error": "Не выбраны заказы"}
         with _lock:
-            found = [o for o in sheets.read_orders(force=True)
+            found = [o for o in sheets.read_orders()
                      if o["order_no"] in nos and not o["status"] and not logic.is_city(o)
                      and _board_tab(o, logic.key_range(o, today), today) in ("today", "late")]
             if not found:

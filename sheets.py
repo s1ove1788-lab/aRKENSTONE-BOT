@@ -470,7 +470,14 @@ def read_orders(force: bool = False) -> list:
     rows = _parse_orders(values)
     if gen == _orders_bg["gen"]:
         _cache.update(t=time.time(), rows=rows)
-        _mirror_orders_to_pg(rows)
+        # Зеркалируем из Google Таблицы в PostgreSQL только если таблица orders в PG пуста:
+        # иначе свежие статусы («Доставлен», ручные правки) из PG будут перезаписаны старыми данными таблицы!
+        if _pg_on():
+            try:
+                if not _load_orders_from_pg():
+                    _mirror_orders_to_pg(rows)
+            except Exception:
+                pass
     return rows
 
 
@@ -791,11 +798,11 @@ def safe_number_orders() -> int:
 @_locked
 def add_orders(orders: list) -> list:
     """Добавляет только новые заказы (по номеру) и даёт каждому внутренний номер AR-0001… Возвращает добавленные."""
-    existing = {r["order_no"] for r in read_orders(force=True)}
+    existing = {r["order_no"] for r in read_orders()}
     new = [o for o in orders if o.order_no not in existing]
     if new:
         number_orders()  # заодно заводит столбец «Внутренний номер» и нумерует старые заказы
-        nxt = max((n for r in read_orders(force=True) if (n := _int_num(r.get("int_no"))) is not None), default=0) + 1
+        nxt = max((n for r in read_orders() if (n := _int_num(r.get("int_no"))) is not None), default=0) + 1
         for o in new:
             if not getattr(o, "int_no", ""):
                 o.int_no = f"AR-{nxt:04d}"
@@ -806,6 +813,7 @@ def add_orders(orders: list) -> list:
         lay = layout()
         width = max(lay.values(), default=0) + 1
         rows = []
+        pg_inserts = []
         for o in new:
             vals = {"added": now, "channel": o.channel, "kind": o.kind, "ship": o.ship_date,
                     "delivery": o.delivery_date, "size": o.size, "qty": getattr(o, "qty", 1) or 1,
@@ -817,7 +825,40 @@ def add_orders(orders: list) -> list:
                 if key in lay:
                     row[lay[key]] = val
             rows.append(row)
-        # RAW — чтобы длинные номера и телефоны не превращались в числа
+            pg_inserts.append({
+                "row": 0, "added": now, "channel": o.channel, "kind": o.kind,
+                "ship": o.ship_date, "delivery": o.delivery_date, "size": o.size,
+                "qty": getattr(o, "qty", 1) or 1, "color": o.color, "order_no": o.order_no,
+                "article": o.article, "phone": o.shipment_or_phone, "address": o.address,
+                "status": STATUS_OPEN, "has_status": False, "processed": "",
+                "int_no": o.int_no, "client": getattr(o, "client", ""),
+                "comment": getattr(o, "comment", ""), "dup_of": None,
+            })
+        # Сразу записываем новые заказы в PostgreSQL (основной источник)
+        if _pg_on() and pg_inserts:
+            try:
+                import db
+                with db.conn() as c:
+                    with c.cursor() as cur:
+                        cur.executemany(
+                            "INSERT INTO orders (order_no, int_no, kind, channel, ship_date, delivery_date, "
+                            "size, color, article, qty, phone, address, status, client_name, comment, raw_json) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                            [
+                                (
+                                    r["order_no"], r["int_no"], r["kind"], r["channel"],
+                                    r["ship"], r["delivery"], r["size"], r["color"],
+                                    r["article"], int(r["qty"] or 1), r["phone"], r["address"],
+                                    r["status"], r["client"], r["comment"],
+                                    json.dumps(r, ensure_ascii=False),
+                                )
+                                for r in pg_inserts
+                            ],
+                        )
+                    c.commit()
+            except Exception:
+                log.exception("Не удалось записать новые заказы в PostgreSQL")
+        # Дублируем в Google Таблицу (RAW — чтобы длинные номера и телефоны не превращались в числа)
         orders_ws().append_rows(rows, value_input_option="RAW")
         _invalidate()
         if not safe_sort_orders():
@@ -900,7 +941,13 @@ def mark_delivered(order_nos: list) -> list:
                     marked.append(r)
             c.commit()
         if marked:
-            _invalidate()
+            if _cache["rows"] is not None:
+                for cr in _cache["rows"]:
+                    if cr.get("order_no") in wanted and not cr.get("status"):
+                        cr["status"] = stamp
+                _cache["t"] = time.time()
+            else:
+                _invalidate()
             _mirror_async(_sheet_write, f"mark_delivered:{len(marked)}")
         return marked
 
@@ -2058,7 +2105,7 @@ def _handled(tab: str) -> set:
 
 def table_order_ids() -> set:
     """Номера заказов, которые уже есть в таблице (у Озона «123-1#2» считается как «123-1»)."""
-    return {r["order_no"].split("#")[0] for r in read_orders(force=True)}
+    return {r["order_no"].split("#")[0] for r in read_orders()}
 
 
 def market_seen() -> set:

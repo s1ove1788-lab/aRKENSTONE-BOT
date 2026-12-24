@@ -3782,11 +3782,11 @@ async function wkSalesLoad(){
 function wkSalesInfo(){
   const r = window._wkSales;
   if (!r) return;
-  sheet(`<h3>📊 Продажи за неделю</h3>
+  sheet(`<h3>📊 Заказы за неделю</h3>
     <div class="muted">Неделя: ${esc(r.week_start)} — ${esc(r.week_end)} · сбрасывается каждый понедельник в 00:01 МСК</div>
     <div class="stats" style="grid-template-columns:1fr 1fr;margin:10px 0">
+      <div class="stat"><b>${r.new_orders ?? r.count}</b><small>новых заказов</small></div>
       <div class="stat"><b>${r.delivered}</b><small>доставлено шт.</small></div>
-      <div class="stat"><b>${r.ordered}</b><small>в отгрузке за неделю</small></div>
     </div>
     <button class="btn" style="width:100%" onclick="closeSheet()">Закрыть</button>`);
 }
