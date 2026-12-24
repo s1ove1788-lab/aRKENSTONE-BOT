@@ -390,6 +390,7 @@ def poll(notify) -> dict:
             for oid, (cid, o) in current.items()
             if oid not in in_table and (
                 oid not in seen
+                or o.get("status") == "PROCESSING"
                 or any(parse_podstolie((it.get("offerId") or it.get("shopSku") or "")) for it in (o.get("items") or []))
             )
         ),
