@@ -311,6 +311,7 @@ def _mirror_async(fn, label: str) -> None:
     """Дублирует запись в Google Таблицу в фоне как зеркало (не блокирует бота).
     При PG_NIGHTLY_SHEETS=1 (по умолчанию) дневные записи в Google Таблицу отключены —
     вся выгрузка идёт один раз в сутки в 00:00 МСК через pg_sync.export_pg_to_sheets()."""
+    import os
     if os.getenv("PG_NIGHTLY_SHEETS", "1").strip().lower() not in ("0", "false", "no", "нет"):
         return
     def _run():
