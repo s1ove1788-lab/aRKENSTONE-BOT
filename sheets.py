@@ -2071,7 +2071,8 @@ def packship_rows(day) -> dict:
 
 @_locked
 def packship_add(lines: list, who: str, day) -> None:
-    """Дописывает в «Таблицу отгрузки» то, что отгрузили: lines = [{'channel', 'key', 'qty'}]."""
+    """Дописывает в «Таблицу отгрузки» то, что отгрузили: lines = [{'channel', 'key', 'qty'}].
+    При PostgreSQL: сразу обновляет снимок sheet_snapshots (чтобы отгруженные кровати НЕ возвращались в список!)."""
     if not lines:
         return
     now = datetime.now(ZoneInfo(config.TIMEZONE))
@@ -2080,7 +2081,20 @@ def packship_add(lines: list, who: str, day) -> None:
         w, legs, c = l["key"].split(".")
         rows.append([day.strftime("%d.%m.%Y"), now.strftime("%H:%M"), l["channel"], int(w), int(legs),
                      _COLOR_WORDS.get(c, c), l["qty"], who])
-    _tab(config.PACKSHIP_TAB, PACKSHIP_HEADERS).append_rows(rows, value_input_option="RAW")
+    ws = _tab(config.PACKSHIP_TAB, PACKSHIP_HEADERS)
+    if _pg_on():
+        try:
+            import db
+            cur_vals = db.snapshot_get(config.PACKSHIP_TAB) or [list(PACKSHIP_HEADERS)]
+            new_vals = list(cur_vals) + rows
+            db.snapshot_set(config.PACKSHIP_TAB, new_vals)
+            ws.forget()
+        except Exception:
+            log.exception("Не удалось записать отгрузку в PostgreSQL snapshot «%s»", config.PACKSHIP_TAB)
+    try:
+        ws.append_rows(rows, value_input_option="RAW")
+    except Exception:
+        log.exception("Не удалось продублировать отгрузку в Google Таблицу «%s»", config.PACKSHIP_TAB)
 
 
 def packship_log(today, days: int = 14, limit: int = 300) -> list:
