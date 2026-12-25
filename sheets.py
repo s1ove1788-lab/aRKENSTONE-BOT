@@ -433,7 +433,12 @@ def _load_orders_from_pg() -> list:
     with db.conn() as c:
         with c.cursor() as cur:
             cur.execute("SELECT raw_json FROM orders ORDER BY id ASC")
-            return [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in cur.fetchall()]
+            rows = [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in cur.fetchall()]
+    for r in rows:
+        st = (r.get("status") or "").strip()
+        if st.lower().startswith("доставляется"):
+            r["status"] = ""  # как в _parse_orders(): «Доставляется» = заказ ещё в работе
+    return rows
 
 
 def read_orders(force: bool = False) -> list:
@@ -840,7 +845,7 @@ def add_orders(orders: list) -> list:
                 "ship": o.ship_date, "delivery": o.delivery_date, "size": o.size,
                 "qty": getattr(o, "qty", 1) or 1, "color": o.color, "order_no": o.order_no,
                 "article": o.article, "phone": o.shipment_or_phone, "address": o.address,
-                "status": STATUS_OPEN, "has_status": False, "processed": "",
+                "status": "", "has_status": True, "processed": "",
                 "int_no": o.int_no, "client": getattr(o, "client", ""),
                 "comment": getattr(o, "comment", ""), "dup_of": None,
             })
@@ -940,7 +945,9 @@ def mark_delivered(order_nos: list) -> list:
         with db.conn() as c:
             with c.cursor() as cur:
                 cur.execute(
-                    "SELECT id, order_no, raw_json FROM orders WHERE order_no = ANY(%s) AND COALESCE(TRIM(status), '') = ''",
+                    "SELECT id, order_no, raw_json FROM orders "
+                    "WHERE order_no = ANY(%s) "
+                    "AND (COALESCE(TRIM(status), '') = '' OR LOWER(TRIM(status)) LIKE 'доставляется%%')",
                     (list(wanted),),
                 )
                 found = cur.fetchall()
@@ -956,7 +963,8 @@ def mark_delivered(order_nos: list) -> list:
         if marked:
             if _cache["rows"] is not None:
                 for cr in _cache["rows"]:
-                    if cr.get("order_no") in wanted and not cr.get("status"):
+                    cst = (cr.get("status") or "").strip().lower()
+                    if cr.get("order_no") in wanted and (not cst or cst.startswith("доставляется")):
                         cr["status"] = stamp
                 _cache["t"] = time.time()
             else:

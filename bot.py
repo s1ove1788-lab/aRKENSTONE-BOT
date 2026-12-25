@@ -543,7 +543,8 @@ def move_orders(orders: list, day) -> str:
     with sheets.write_lock:
         updates = []
         for o in sheets.read_orders():
-            if o["order_no"] not in wanted or o["status"]:
+            st = (o.get("status") or "").strip().lower()
+            if o["order_no"] not in wanted or (st and not st.startswith("доставляется")):
                 continue
             key = logic.key_text(o)
             cols = {c for c, v in (("ship", o["ship"]), ("delivery", o["delivery"])) if v and v == key}
