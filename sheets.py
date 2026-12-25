@@ -597,7 +597,7 @@ def ensure_status_dropdown(ws) -> None:
             "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": v} for v in STATUS_CHOICES]},
                      "showCustomUi": True, "strict": False}}}]})
         _dropdown_done["ok"] = True
-    empty = [r["row"] for r in read_orders() if not r.get("has_status")]
+    empty = [r["row"] for r in read_orders() if not r.get("has_status") and (r.get("row") or 0) > 1]
     if empty:
         letter = _col_letter(col)
         ws.batch_update([{"range": f"{letter}{n}", "values": [[STATUS_OPEN]]} for n in empty],
