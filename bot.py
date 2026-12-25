@@ -537,19 +537,25 @@ def courier(ctx: Ctx, payload: str) -> None:
 
 
 def move_orders(orders: list, day) -> str:
-    """Переносит заказы на другой день (меняет дату в таблице). Возвращает новую дату текстом, как в таблице."""
+    """Переносит заказы на другой день (мгновенно в PostgreSQL через update_order; резерв — таблица)."""
     new = f"{day.day:02d}.{ym_watch.MONTHS[day.month - 1]}"
     wanted = {o["order_no"] for o in orders}
-    with sheets.write_lock:  # строки ищем заново прямо перед записью: пока человек выбирал дату, таблицу могли пересортировать
+    with sheets.write_lock:
         updates = []
-        for o in sheets.read_orders(force=True):
+        for o in sheets.read_orders():
             if o["order_no"] not in wanted or o["status"]:
                 continue
             key = logic.key_text(o)
             cols = {c for c, v in (("ship", o["ship"]), ("delivery", o["delivery"])) if v and v == key}
-            for c in cols or {"delivery" if logic.is_city(o) else "ship"}:
-                updates.append((o["row"], c, new))
-        sheets.set_order_dates(updates)
+            if not cols:
+                cols = {"delivery" if logic.is_city(o) else "ship"}
+            if sheets._pg_on():
+                sheets.update_order(o["order_no"], {c: new for c in cols})
+            else:
+                for c in cols:
+                    updates.append((o["row"], c, new))
+        if updates:
+            sheets.set_order_dates(updates)
     return new
 
 
