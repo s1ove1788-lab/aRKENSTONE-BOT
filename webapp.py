@@ -3871,6 +3871,25 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
                 err = _deps["inv_create"](kind, str(body.get("name") or "")[:60], str(body.get("unit") or "")[:15],
                                           _num(body.get("min")))
                 return (400, {"error": err}) if err else (200, {"ok": True, "message": "✅ Позиция добавлена"})
+            if path == "/api/keeper/import":
+                raw = body.get("items") or []
+                if not isinstance(raw, list) or not raw:
+                    return 400, {"error": "Список пуст"}
+                added, skipped = 0, 0
+                for it in raw[:200]:
+                    if not isinstance(it, dict):
+                        continue
+                    nm = str(it.get("name") or "").strip()[:60]
+                    un = str(it.get("unit") or "").strip()[:15]
+                    if not nm:
+                        continue
+                    err = _deps["inv_create"](kind, nm, un, _num(it.get("min")))
+                    if err:
+                        skipped += 1
+                    else:
+                        added += 1
+                return 200, {"ok": True, "added": added, "skipped": skipped,
+                             "message": f"✅ Добавлено: {added}" + (f", пропущено (уже были): {skipped}" if skipped else "")}
             if path == "/api/keeper/move":
                 n = _num(body.get("qty"))
                 if n <= 0:

@@ -1551,7 +1551,10 @@ function drawKeeper(d){
   const list = kind => `<h2>${INV[kind]}</h2><div class="card">` + (d[kind].length
     ? `<table>${d[kind].map((i, n) => `<tr class="tap ${i.low ? "short" : ""}" onclick="invForm('${kind}',${n})"><td>${esc(i.name)}${i.low ? " · заканчивается" : ""}</td><td class="n">${esc(i.qty)} ${esc(i.unit)}</td></tr>`).join("")}</table>`
     : `<div class="muted">Пока пусто</div>`) +
-    `<button class="btn" style="width:100%;margin-top:10px" onclick="invNew('${kind}')">🆕 Новая позиция</button></div>`;
+    `<div class="actions" style="margin-top:10px">
+      <button class="btn" onclick="invNew('${kind}')">🆕 Новая позиция</button>
+      <button class="btn" onclick="invImport('${kind}')">📥 Списком</button>
+    </div></div>`;
   $("#main").innerHTML = `<button class="btn main big" style="width:100%;margin-bottom:10px" onclick="revisionPage()">📋 Ревизия склада</button>` + list("raw") + list("tmc");
 }
 
@@ -1571,6 +1574,21 @@ function invNew(kind){
     <label class="l">Минимум (предупредим, когда меньше)</label><input id="n-min" type="number" inputmode="decimal" placeholder="необязательно">
     <button class="btn main big" style="width:100%" onclick="act(this,'/api/keeper/new',{kind:'${kind}',name:document.getElementById('n-name').value,
       unit:document.getElementById('n-unit').value,min:document.getElementById('n-min').value})">Добавить</button>`);
+}
+function invImport(kind){
+  sheet(`<h3>📥 ${INV[kind]}: добавить списком</h3>
+    <div class="muted">По одной позиции на строку: <b>Название | ед. изм.</b> (например: <i>Болт М12×100 | шт</i>). Дубли пропускаются автоматически.</div>
+    <textarea id="n-bulk" rows="8" placeholder="Труба 20×40 | м.п.&#10;Проволока 0,8 | кг&#10;Краска чёрная | кг"></textarea>
+    <button class="btn main big" style="width:100%" onclick="invImportSend(this,'${kind}')">Добавить всё</button>`);
+}
+async function invImportSend(btn, kind){
+  const txt = (document.getElementById("n-bulk") || {}).value || "";
+  const items = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const p = l.split("|");
+    return {name: (p[0] || "").trim(), unit: (p[1] || "шт").trim()};
+  }).filter(x => x.name);
+  if (!items.length) return toast("Вставьте хотя бы одну позицию");
+  await act(btn, "/api/keeper/import", {kind, items});
 }
 
 /* ------------------------------ ревизия склада и производства */
