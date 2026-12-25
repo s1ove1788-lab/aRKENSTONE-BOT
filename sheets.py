@@ -308,12 +308,15 @@ def _pg_on() -> bool:
         return False
 
 
+def _nightly_sheets_on() -> bool:
+    return os.getenv("PG_NIGHTLY_SHEETS", "1").strip().lower() not in ("0", "false", "no", "нет")
+
+
 def _mirror_async(fn, label: str) -> None:
     """Дублирует запись в Google Таблицу в фоне как зеркало (не блокирует бота).
     При PG_NIGHTLY_SHEETS=1 (по умолчанию) дневные записи в Google Таблицу отключены —
     вся выгрузка идёт один раз в сутки в 00:00 МСК через pg_sync.export_pg_to_sheets()."""
-    import os
-    if os.getenv("PG_NIGHTLY_SHEETS", "1").strip().lower() not in ("0", "false", "no", "нет"):
+    if _nightly_sheets_on():
         return
     def _run():
         try:
@@ -445,8 +448,9 @@ def read_orders(force: bool = False) -> list:
             _orders_refresh_bg()
             return _cache["rows"]
     gen = _orders_bg["gen"]
-    # При обычном чтении основным источником является PostgreSQL; Google Таблица — резерв при сбое или пустой БД.
-    if not force and _pg_on():
+    # При включённом PG_NIGHTLY_SHEETS=1 PostgreSQL — единственный источник правды:
+    # даже force=True перечитывает свежий PostgreSQL, а не устаревшую Google Таблицу!
+    if _pg_on() and (not force or _nightly_sheets_on()):
         try:
             pg_rows = _load_orders_from_pg()
             if pg_rows:
