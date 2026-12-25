@@ -3548,6 +3548,105 @@ def api(method: str, path: str, token: str, body: dict) -> tuple:
         msg = f"🔄 Проверка {src} запущена · заказов в базе: {res.get('total', 0)}" if src else f"🔄 Таблица обновлена · заказов: {res.get('total', 0)}"
         return 200, {"ok": True, "message": msg}
 
+    if method == "POST" and path == "/api/manager/delivered" and "manager" in tabs:
+        d_from = str(body.get("date_from") or "").strip()[:10]
+        d_to = str(body.get("date_to") or "").strip()[:10]
+        by_day: dict = {}
+        orders_total = 0
+        beds_total = 0
+        for o in sheets.read_orders():
+            st = (o.get("status") or "").strip()
+            if not st.lower().startswith("доставлен"):
+                continue
+            m = re.search(r"(\d{2})\.(\d{2})(?:\.(\d{2,4}))?(?:\s+(\d{1,2}:\d{2}))?", st)
+            d_iso, tm = "", ""
+            if m:
+                try:
+                    dd, mm = int(m.group(1)), int(m.group(2))
+                    if m.group(3):
+                        yy = int(m.group(3))
+                        yr = 2000 + yy if yy < 100 else yy
+                    else:
+                        yr = today.year
+                        if mm == 12 and today.month == 1:
+                            yr -= 1
+                        elif mm == 1 and today.month == 12:
+                            yr += 1
+                    d_iso = date(yr, mm, dd).isoformat()
+                    tm = m.group(4) or ""
+                except ValueError:
+                    d_iso = ""
+            if not d_iso:
+                rng = logic.key_range(o, today)
+                d_iso = rng[1].isoformat() if rng else today.isoformat()
+            if (d_from and d_iso < d_from) or (d_to and d_iso > d_to):
+                continue
+            ch = (o.get("channel") or "").strip() or "—"
+            city = logic.is_city(o)
+            is_oz_pek = (not city) and ("пэк" in ch.lower() and "оз" in ch.lower())
+            if is_oz_pek:
+                gkey = f"ru|{ch}|__ALL__"
+                place = "Отгрузка ПЭК"
+            elif not city:
+                sh = (o.get("phone") or "").strip()
+                gkey = f"ru|{ch}|{sh or '__NO_SHIP__'}"
+                place = f"Отгрузка №{sh}" if sh else f"Отгрузка ({ch})"
+            else:
+                gkey = f"city|{o.get('order_no') or id(o)}"
+                place = (o.get("address") or "").strip() or ch
+            day_map = by_day.setdefault(d_iso, {})
+            grp = day_map.setdefault(gkey, {
+                "key": gkey,
+                "city": city,
+                "channel": ch,
+                "place": place,
+                "orders": [],
+                "times": [],
+                "qty": 0,
+            })
+            grp["orders"].append(o)
+            grp["qty"] += logic.qty(o)
+            if tm:
+                grp["times"].append(tm)
+            orders_total += 1
+            beds_total += logic.qty(o)
+
+        days_out = []
+        groups_total = 0
+        for d_iso in sorted(by_day.keys(), reverse=True):
+            items_out = []
+            for grp in by_day[d_iso].values():
+                cnt = logic.count_items(grp["orders"])
+                beds = [f"{name}" + (f" ×{n}" if n > 1 else "") for name, n in sorted(cnt.items())]
+                ts = sorted(set(grp["times"]))
+                time_str = ts[0] if len(ts) == 1 else (f"{ts[0]}–{ts[-1]}" if ts else "")
+                items_out.append({
+                    "city": grp["city"],
+                    "channel": grp["channel"],
+                    "place": grp["place"],
+                    "beds": beds,
+                    "qty": grp["qty"],
+                    "orders_count": len(grp["orders"]),
+                    "orders": [o.get("order_no") or "" for o in grp["orders"]],
+                    "time": time_str,
+                })
+            # Сначала по России (ПЭК, ЯМ СГТ), затем городские (или по времени)
+            items_out.sort(key=lambda x: (x["city"], x["time"] or "99:99", x["channel"], x["place"]))
+            groups_total += len(items_out)
+            days_out.append({
+                "date": d_iso,
+                "qty": sum(x["qty"] for x in items_out),
+                "groups": len(items_out),
+                "items": items_out,
+            })
+        return 200, {
+            "ok": True,
+            "days": days_out,
+            "groups": groups_total,
+            "orders": orders_total,
+            "beds": beds_total,
+        }
+
     if method == "POST" and path in ("/api/manager/ym-returns", "/api/manager/returns") and "manager" in tabs:
         all_rets, errors = [], []
         if config.YM_TOKEN:
