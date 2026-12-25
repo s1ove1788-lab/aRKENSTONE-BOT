@@ -819,8 +819,10 @@ def _rows(items: list) -> list:
 def courier_data(today: date, pay: bool = False) -> dict:
     orders = sheets.read_orders()
     days = []
-    for n, label in ((0, "Сегодня"), (1, "Завтра"), (2, "Послезавтра")):
+    wd_full = ("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
+    for n in range(6):  # Сегодня + 5 дней вперёд
         day = today + timedelta(days=n)
+        label = "Сегодня" if n == 0 else "Завтра" if n == 1 else "Послезавтра" if n == 2 else wd_full[day.weekday()]
         items = logic.courier_items(orders, today) if n == 0 else logic.day_items(orders, day, today)
         rows = _rows(items)
         days.append({"label": label, "date": f"{day:%d.%m} ({logic.WEEKDAYS[day.weekday()]})", "today": n == 0,

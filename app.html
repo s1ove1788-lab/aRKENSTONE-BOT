@@ -976,8 +976,9 @@ function drawCourier(d){
   window._days = d.days.concat([{label: "Просрочено по России", date: "", late: true, rows: lateRu}]);
   const lateDi = d.days.length;
   const q = i => (d.days[i] || {}).qty || 0;
+  const aheadQty = d.days.slice(1).reduce((a, x) => a + (x.qty || 0), 0);
   let h = `<div class="stats"><div class="stat tap" onclick="ordersPage(true,{tab:'today',q:''})"><b>${q(0)}</b><small>сегодня</small></div>
-      <div class="stat tap" onclick="ordersPage(true,{tab:'ahead',q:''})"><b>${q(1) + q(2)}</b><small>завтра и позже</small></div>
+      <div class="stat tap" onclick="ordersPage(true,{tab:'ahead',q:''})"><b>${aheadQty}</b><small>завтра и позже</small></div>
       <div class="stat tap" onclick="ordersPage(true,{tab:'late',q:''})"><b>${(d.late_ru && d.late_ru.qty) || 0}</b><small>просрочено</small></div></div>
     <div class="toolbar"><button class="btn" onclick="ordersPage(true,{q:''})">📊 Заказы</button>
     <button class="btn" onclick="returnForm()">↩️ Возврат</button>${d.pay ? `<button class="btn" onclick="payView()">💰 Расчёт</button>` : ""}</div>`;
