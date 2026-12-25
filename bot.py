@@ -1639,7 +1639,7 @@ def main() -> None:
             ym_state["last"] = time.time()
             _run_async(_ym_busy, market_check)
             started.append("Яндекс Маркет")
-        rows = sheets.read_orders(force=True)
+        rows = sheets.read_orders()
         return {"ok": True, "started": started, "total": len(rows)}
 
     try:  # веб-сервер: приложение для сотрудников + навык Алисы

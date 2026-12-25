@@ -2,6 +2,7 @@
 import base64
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -864,7 +865,10 @@ def add_orders(orders: list) -> list:
             except Exception:
                 log.exception("Не удалось записать новые заказы в PostgreSQL")
         # Дублируем в Google Таблицу (RAW — чтобы длинные номера и телефоны не превращались в числа)
-        orders_ws().append_rows(rows, value_input_option="RAW")
+        try:
+            orders_ws().append_rows(rows, value_input_option="RAW")
+        except Exception:
+            log.exception("Не удалось продублировать новые заказы в Google Таблицу (в PostgreSQL они сохранены)")
         _invalidate()
         if not safe_sort_orders():
             safe_sync_colors()
