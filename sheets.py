@@ -570,6 +570,8 @@ def sync_colors() -> int:
     todo: list = []  # (строка, имя цвета, цвет)
     seen_rows = set()
     for r in read_orders(force=True):
+        if (r.get("row") or 0) <= 1:
+            continue
         seen_rows.add(r["row"])
         c = color_for(r["status"], logic.is_city(r))
         name, rgb = c if c else ("none", WHITE)
@@ -955,6 +957,7 @@ def mark_delivered(order_nos: list) -> list:
                     st_raw = (r.get("status") or "").strip().lower()
                     is_open = (not st_col or st_col.startswith("доставляется")) and (not st_raw or st_raw.startswith("доставляется"))
                     if not is_open:
+                        log.info("mark_delivered: пропуск %s (col=%r, raw=%r)", ono, col_status, r.get("status"))
                         continue
                     r["status"] = stamp
                     cur.execute(
@@ -2319,6 +2322,7 @@ def safe_sort_orders() -> int:
 @_locked
 def fill_cells(updates: list) -> None:
     """updates: [(номер строки, поле, текст)] — вписывает значения в ячейки (только вызывающий решает, что пусто)."""
+    updates = [(r, f, t) for r, f, t in (updates or []) if (r or 0) > 1]
     if updates:
         lay = layout()
         orders_ws().batch_update([{"range": f"{_col_letter(lay[f])}{r}", "values": [[t]]} for r, f, t in updates],
