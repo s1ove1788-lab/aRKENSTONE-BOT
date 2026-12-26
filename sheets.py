@@ -485,9 +485,8 @@ def read_orders(force: bool = False) -> list:
     rows = _parse_orders(values)
     if gen == _orders_bg["gen"]:
         _cache.update(t=time.time(), rows=rows)
-        # Зеркалируем из Google Таблицы в PostgreSQL только если таблица orders в PG пуста:
-        # иначе свежие статусы («Доставлен», ручные правки) из PG будут перезаписаны старыми данными таблицы!
-        if _pg_on():
+        # Зеркалируем из Google Таблицы в PostgreSQL только если выключен PG_NIGHTLY_SHEETS И таблица orders в PG пуста
+        if _pg_on() and not _nightly_sheets_on():
             try:
                 if not _load_orders_from_pg():
                     _mirror_orders_to_pg(rows)
@@ -944,6 +943,7 @@ def mark_delivered(order_nos: list) -> list:
     if _pg_on():
         import db
         marked = []
+        updated_ids = []
         with db.conn() as c:
             with c.cursor() as cur:
                 cur.execute(
@@ -964,9 +964,18 @@ def mark_delivered(order_nos: list) -> list:
                         "UPDATE orders SET status = %s, raw_json = %s::jsonb, updated_at = NOW() WHERE id = %s",
                         (stamp, json.dumps(r, ensure_ascii=False), oid),
                     )
+                    updated_ids.append(oid)
                     marked.append(r)
             c.commit()
+            if updated_ids:
+                with c.cursor() as cur:
+                    cur.execute("SELECT order_no, status FROM orders WHERE id = ANY(%s)", (updated_ids,))
+                    verified = cur.fetchall()
+                log.info("mark_delivered: PG commit OK %d/%d -> %s", len(verified), len(wanted), verified)
+            else:
+                log.warning("mark_delivered: PG 0 обновлений для %s (найдено строк: %d)", sorted(wanted), len(found))
         if marked:
+            _orders_bg["gen"] += 1
             if _cache["rows"] is not None:
                 for cr in _cache["rows"]:
                     cst = (cr.get("status") or "").strip().lower()
@@ -1045,6 +1054,7 @@ def mark_site_processed(order_nos: list, who: str) -> list:
                     marked.append(r)
             c.commit()
         if marked:
+            _orders_bg["gen"] += 1
             if _cache["rows"] is not None:
                 for cr in _cache["rows"]:
                     if cr.get("order_no") in wanted and cr.get("channel") == "САЙТ" and not cr.get("processed"):
