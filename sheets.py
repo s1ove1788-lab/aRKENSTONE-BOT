@@ -945,14 +945,17 @@ def mark_delivered(order_nos: list) -> list:
         with db.conn() as c:
             with c.cursor() as cur:
                 cur.execute(
-                    "SELECT id, order_no, raw_json FROM orders "
-                    "WHERE order_no = ANY(%s) "
-                    "AND (COALESCE(TRIM(status), '') = '' OR LOWER(TRIM(status)) LIKE 'доставляется%%')",
+                    "SELECT id, order_no, status, raw_json FROM orders WHERE order_no = ANY(%s)",
                     (list(wanted),),
                 )
                 found = cur.fetchall()
-                for oid, ono, raw in found:
+                for oid, ono, col_status, raw in found:
                     r = dict(raw if isinstance(raw, dict) else json.loads(raw))
+                    st_col = (col_status or "").strip().lower()
+                    st_raw = (r.get("status") or "").strip().lower()
+                    is_open = (not st_col or st_col.startswith("доставляется")) and (not st_raw or st_raw.startswith("доставляется"))
+                    if not is_open:
+                        continue
                     r["status"] = stamp
                     cur.execute(
                         "UPDATE orders SET status = %s, raw_json = %s::jsonb, updated_at = NOW() WHERE id = %s",
@@ -991,15 +994,71 @@ def mark_delivered(order_nos: list) -> list:
 def mark_site_processed(order_nos: list, who: str) -> list:
     """Пишет в столбец «Обработано» отметку, что менеджер связался с клиентом по заявке с сайта.
     Строка остаётся в общем списке заказов, но пропадает из экрана «Заявки с сайта»."""
+    wanted = {str(x).strip() for x in (order_nos or []) if str(x).strip()}
+    if not wanted:
+        return []
+    stamp = f"{who} · " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
+
+    def _sheet_write():
+        with write_lock:
+            col = layout().get("processed")
+            if col is None:
+                return
+            lay = layout()
+            no_col, ch_col = lay["order_no"], lay["channel"]
+            vals = orders_ws().get_all_values()
+            rows = []
+            for idx, v in enumerate(vals[1:], start=2):
+                ono = (v[no_col] if no_col < len(v) else "").strip()
+                ch = (v[ch_col] if ch_col < len(v) else "").strip()
+                pr = (v[col] if col < len(v) else "").strip()
+                if ono in wanted and ch == "САЙТ" and not pr:
+                    rows.append(idx)
+            if rows:
+                letter = _col_letter(col)
+                orders_ws().batch_update(
+                    [{"range": f"{letter}{r}", "values": [[stamp]]} for r in rows],
+                    value_input_option="RAW",
+                )
+
+    if _pg_on():
+        import db
+        marked = []
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, raw_json FROM orders WHERE order_no = ANY(%s) AND channel = 'САЙТ'",
+                    (list(wanted),),
+                )
+                for oid, raw in cur.fetchall():
+                    r = dict(raw if isinstance(raw, dict) else json.loads(raw))
+                    if r.get("processed"):
+                        continue
+                    r["processed"] = stamp
+                    cur.execute(
+                        "UPDATE orders SET raw_json = %s::jsonb, updated_at = NOW() WHERE id = %s",
+                        (json.dumps(r, ensure_ascii=False), oid),
+                    )
+                    marked.append(r)
+            c.commit()
+        if marked:
+            if _cache["rows"] is not None:
+                for cr in _cache["rows"]:
+                    if cr.get("order_no") in wanted and cr.get("channel") == "САЙТ" and not cr.get("processed"):
+                        cr["processed"] = stamp
+                _cache["t"] = time.time()
+            else:
+                _invalidate()
+            _mirror_async(_sheet_write, f"mark_site_processed:{len(marked)}")
+        return marked
+
     col = layout().get("processed")
     if col is None:
         return []
-    wanted = set(order_nos)
     marked = [r for r in read_orders(force=True)
               if r["order_no"] in wanted and r["channel"] == "САЙТ" and not r.get("processed")]
-    rows = [r["row"] for r in marked]
+    rows = [r["row"] for r in marked if (r.get("row") or 0) > 1]
     if rows:
-        stamp = f"{who} · " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m %H:%M")
         letter = _col_letter(col)
         orders_ws().batch_update([{"range": f"{letter}{r}", "values": [[stamp]]} for r in rows],
                                   value_input_option="RAW")
@@ -1010,8 +1069,36 @@ def mark_site_processed(order_nos: list, who: str) -> list:
 @_locked
 def delete_site_request(order_no: str) -> bool:
     """Полностью удаляет строку заявки с сайта (длинное нажатие → крестик в приложении менеджера)."""
+    order_no = str(order_no or "").strip()
+    if not order_no:
+        return False
+
+    def _sheet_write():
+        with write_lock:
+            lay = layout()
+            no_col, ch_col = lay["order_no"], lay["channel"]
+            vals = orders_ws().get_all_values()
+            for idx, v in enumerate(vals[1:], start=2):
+                ono = (v[no_col] if no_col < len(v) else "").strip()
+                ch = (v[ch_col] if ch_col < len(v) else "").strip()
+                if ono == order_no and ch == "САЙТ":
+                    orders_ws().delete_rows(idx)
+                    break
+
+    if _pg_on():
+        import db
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute("DELETE FROM orders WHERE order_no = %s AND channel = 'САЙТ'", (order_no,))
+                deleted = cur.rowcount > 0
+            c.commit()
+        if deleted:
+            _invalidate()
+            _mirror_async(_sheet_write, f"delete_site_request:{order_no}")
+        return deleted
+
     rows = [r["row"] for r in read_orders(force=True)
-            if r["order_no"] == order_no and r["channel"] == "САЙТ"]
+            if r["order_no"] == order_no and r["channel"] == "САЙТ" and (r.get("row") or 0) > 1]
     if not rows:
         return False
     orders_ws().delete_rows(rows[0])
