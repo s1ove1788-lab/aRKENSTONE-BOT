@@ -836,12 +836,15 @@ def courier_data(today: date, pay: bool = False) -> dict:
         r = logic.key_range(o, today)
         if r is not None and r[1] < today:
             late.append((o, True))
-            k = f"{o['channel']}|{o['phone']}"
+            ch = (o["channel"] or "").strip()
+            is_oz_pek = "пэк" in ch.lower() and "оз" in ch.lower()
+            k = f"{ch}|__ALL__" if is_oz_pek else f"{ch}|{o['phone']}"
             since[k] = min(since.get(k, r[1]), r[1])
     late_rows = _rows(late)
     for row in late_rows:
-        row["since"] = f"{since[row['key']]:%d.%m}"
-    late_rows.sort(key=lambda x: since[x["key"]], reverse=True)
+        d_s = since.get(row["key"])
+        row["since"] = f"{d_s:%d.%m}" if d_s else ""
+    late_rows.sort(key=lambda x: since.get(x["key"], date.min), reverse=True)
     return {"days": days, "pay": pay, "late_ru": {"rows": late_rows[:60], "qty": sum(x["qty"] for x in late_rows)},
             "returns": {"kinds": RETURN_KINDS, "codes": [{"code": c, "name": logic.code_name(c)} for c in config.STOCK_CODES]}}
 
