@@ -388,16 +388,22 @@ def fill_pek(current: dict, notify) -> None:
                 address, _ = _customer(full)
                 track = track or str(full.get("tracking_number") or "").strip()
         got = []
+        patch = {}
         if track and not r["phone"]:
+            patch["phone"] = track
             updates.append((r["row"], "phone", track))
             got.append("трек-номер")
         if address and not r["address"]:
+            patch["address"] = address
             updates.append((r["row"], "address", address))
             got.append("адрес")
         if got:
+            if sheets._pg_on():
+                sheets.update_order(r["order_no"], patch)
             notes.append(f"• № {r['order_no']} · {logic.item_line(r)}: {' и '.join(got)}")
     if updates:
-        sheets.fill_cells(updates)
+        if not sheets._pg_on():
+            sheets.fill_cells(updates)
         notify("🧩 Озон ПЭК — дописал в таблицу недостающее:\n" + "\n".join(notes))
         log.info("Озон ПЭК: дописано ячеек %d", len(updates))
 

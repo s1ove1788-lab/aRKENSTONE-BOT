@@ -358,7 +358,10 @@ def backfill_shipments(current: dict) -> int:
         for o in orders:
             sh = smap.get(str(o["id"]))
             if sh:
-                sheets.set_shipment_cell(empty[str(o["id"])], sh)
+                if sheets._pg_on():
+                    sheets.update_order(str(o["id"]), {"phone": sh})
+                else:
+                    sheets.set_shipment_cell(empty[str(o["id"])], sh)
                 filled += 1
     return filled
 
