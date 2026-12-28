@@ -432,12 +432,18 @@ def _load_orders_from_pg() -> list:
     import db
     with db.conn() as c:
         with c.cursor() as cur:
-            cur.execute("SELECT raw_json FROM orders ORDER BY id ASC")
-            rows = [r[0] if isinstance(r[0], dict) else json.loads(r[0]) for r in cur.fetchall()]
-    for r in rows:
+            cur.execute("SELECT status, raw_json FROM orders ORDER BY id ASC")
+            fetched = cur.fetchall()
+    rows = []
+    for col_status, raw in fetched:
+        r = dict(raw if isinstance(raw, dict) else json.loads(raw))
+        # Колонка orders.status — главный источник статуса (защита от рассинхрона с raw_json)
+        if col_status is not None and str(col_status).strip():
+            r["status"] = str(col_status).strip()
         st = (r.get("status") or "").strip()
         if st.lower().startswith("доставляется"):
             r["status"] = ""  # как в _parse_orders(): «Доставляется» = заказ ещё в работе
+        rows.append(r)
     return rows
 
 
@@ -780,6 +786,8 @@ def safe_need_sync() -> None:
 
 
 def safe_sync_colors() -> None:
+    if _pg_on() and _nightly_sheets_on():
+        return
     try:
         sync_colors()
     except Exception:
@@ -928,14 +936,16 @@ def add_orders(orders: list) -> list:
                     c.commit()
             except Exception:
                 log.exception("Не удалось записать новые заказы в PostgreSQL")
-        # Дублируем в Google Таблицу (RAW — чтобы длинные номера и телефоны не превращались в числа)
-        try:
-            orders_ws().append_rows(rows, value_input_option="RAW")
-        except Exception:
-            log.exception("Не удалось продублировать новые заказы в Google Таблицу (в PostgreSQL они сохранены)")
+        # Дублируем в Google Таблицу только если НЕ включён режим «только ночная выгрузка»
+        if not (_pg_on() and _nightly_sheets_on()):
+            try:
+                orders_ws().append_rows(rows, value_input_option="RAW")
+            except Exception:
+                log.exception("Не удалось продублировать новые заказы в Google Таблицу (в PostgreSQL они сохранены)")
         _invalidate()
-        if not safe_sort_orders():
-            safe_sync_colors()
+        if not (_pg_on() and _nightly_sheets_on()):
+            if not safe_sort_orders():
+                safe_sync_colors()
         _order_event("new", new)
     return new
 
@@ -2376,6 +2386,8 @@ def sort_orders() -> int:
 
 
 def safe_sort_orders() -> int:
+    if _pg_on() and _nightly_sheets_on():
+        return 0
     try:
         return sort_orders()
     except Exception:
@@ -2419,7 +2431,9 @@ def oz_add(rows: list) -> None:
 # ------------------------------------------------------------ фоновое обновление
 def _warm_once() -> None:
     """Одним запросом к Google перечитывает все листы, которые сейчас в работе, и заказы.
-    Так кнопки в приложении и в MAX берут данные из памяти и не ждут Google."""
+    При PG_NIGHTLY_SHEETS=1 Google Таблицы полностью отключены днём — НИКОГДА не перезаписываем кэш заказов из Google!"""
+    if _pg_on() and _nightly_sheets_on():
+        return
     now = time.time()
     items = [(k, ws) for k, ws in list(_tabs.items()) if isinstance(ws, _CachedSheet)
              and (now - ws._used < WARM_IDLE or (k == "orders" and now - _orders_bg["used"] < WARM_IDLE))]
@@ -2432,7 +2446,7 @@ def _warm_once() -> None:
     for (k, ws), vr in zip(items, res.get("valueRanges", [])):
         vals = gspread.utils.fill_gaps(vr.get("values", [[]]) or [[]])
         if k == "orders":
-            if ogen == _orders_bg["gen"] and gens[k] == ws._gen:
+            if not _pg_on() and ogen == _orders_bg["gen"] and gens[k] == ws._gen:
                 _cache.update(t=time.time(), rows=_parse_orders(vals))
             continue
         ws.set_values(vals, gens[k])
