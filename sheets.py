@@ -636,14 +636,68 @@ def cancel_rows(reasons: dict) -> list:
     reasons: {номер заказа без «#N»: причина}. Возвращает [(строка, причина)] — только то, что отмечено сейчас."""
     if not reasons:
         return []
+    stamp = "Отмена " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m")
+    if _pg_on():
+        import db
+        hit = []
+        base_nos = list(reasons.keys())
+        with db.conn() as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "SELECT id, order_no, status, raw_json FROM orders WHERE split_part(order_no, '#', 1) = ANY(%s)",
+                    (base_nos,),
+                )
+                for oid, ono, col_status, raw in cur.fetchall():
+                    base = (ono or "").split("#")[0]
+                    if base not in reasons:
+                        continue
+                    r = dict(raw if isinstance(raw, dict) else json.loads(raw))
+                    st_col = (col_status or "").strip().lower()
+                    st_raw = (r.get("status") or "").strip().lower()
+                    is_open = (not st_col or st_col.startswith("доставляется")) and (not st_raw or st_raw.startswith("доставляется"))
+                    if not is_open:
+                        continue
+                    r["status"] = stamp
+                    cur.execute(
+                        "UPDATE orders SET status = %s, raw_json = %s::jsonb, updated_at = NOW() WHERE id = %s",
+                        (stamp, json.dumps(r, ensure_ascii=False), oid),
+                    )
+                    hit.append((r, reasons[base]))
+            c.commit()
+        if hit:
+            _invalidate()
+            hit_nos = {r["order_no"] for r, _ in hit}
+
+            def _sheet_write():
+                with write_lock:
+                    lay = layout()
+                    no_col, st_col = lay["order_no"], lay["status"]
+                    vals = orders_ws().get_all_values()
+                    rows = []
+                    for idx, v in enumerate(vals[1:], start=2):
+                        ono = (v[no_col] if no_col < len(v) else "").strip()
+                        if ono in hit_nos:
+                            rows.append(idx)
+                    if rows:
+                        col = _col_letter(st_col)
+                        orders_ws().batch_update([{"range": f"{col}{idx}", "values": [[stamp]]} for idx in rows],
+                                                 value_input_option="RAW")
+                        safe_sync_colors()
+
+            _mirror_async(_sheet_write, f"cancel_rows:{len(hit)}")
+            _order_event("cancel", hit)
+            log.info("cancel_rows: PG отменил %d строк (%s)", len(hit), sorted(hit_nos))
+        return hit
+
     hit = [(r, reasons[r["order_no"].split("#")[0]]) for r in read_orders(force=True)
            if not r["status"] and r["order_no"].split("#")[0] in reasons]
     if not hit:
         return []
-    stamp = "Отмена " + datetime.now(ZoneInfo(config.TIMEZONE)).strftime("%d.%m")
-    col = _col_letter(layout()["status"])
-    orders_ws().batch_update([{"range": f"{col}{r['row']}", "values": [[stamp]]} for r, _ in hit],
-                             value_input_option="RAW")
+    rows_upd = [r["row"] for r, _ in hit if (r.get("row") or 0) > 1]
+    if rows_upd:
+        col = _col_letter(layout()["status"])
+        orders_ws().batch_update([{"range": f"{col}{idx}", "values": [[stamp]]} for idx in rows_upd],
+                                 value_input_option="RAW")
     _invalidate()
     safe_sync_colors()
     _order_event("cancel", hit)
