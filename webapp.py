@@ -1089,6 +1089,18 @@ def pack_data(orders: list, today: date, done: int) -> dict:
     # то, что ещё не отгружено; если «Кровати отгружены» уже нажимали (счётчик на листе «Настройки»), а в таблице строк нет — всё отгружено
     left = [] if done >= sum(x["qty"] for x in plan) else logic.minus_logged(plan, logged)
     lack = logic.pack_check(left, stock)
+    upcoming = []
+    for offset, label in ((1, "Завтра"), (2, "Послезавтра")):
+        day = today + timedelta(days=offset)
+        u_lines = logic.ship_lines(orders, day)
+        u_lack = logic.pack_check(u_lines, stock)
+        upcoming.append({
+            "label": label,
+            "date": f"{day:%d.%m} ({logic.WEEKDAYS[day.weekday()]})",
+            "lines": u_lines,
+            "qty": sum(x["qty"] for x in u_lines),
+            "lack": u_lack,
+        })
     return {
         "ok": True, "date": f"{today:%d.%m.%y}",
         "stock": [{"key": k, "name": logic.pack_name(k), "qty": n, "black": k.endswith(".04")}
@@ -1096,6 +1108,7 @@ def pack_data(orders: list, today: date, done: int) -> dict:
         "black": sum(n for k, n in stock.items() if k.endswith(".04")),
         "white": sum(n for k, n in stock.items() if k.endswith(".06")),
         "lines": left, "qty": sum(x["qty"] for x in left), "lack": lack,
+        "upcoming": upcoming,
         "shipped": done, "history": history,
         "keys": [{"key": k, "name": logic.pack_name(k)} for k in logic.pack_keys()],
         "widths": sheets.frame_widths(), "legs": list(logic.LEGS),

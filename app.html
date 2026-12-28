@@ -1264,6 +1264,15 @@ function drawPack(d){
       <tr><th>Площадка</th><th>Кровать</th><th class="n">Шт</th></tr>
       ${p.lines.map(x => `<tr class="${lackKeys.has(x.key) ? "short" : ""}"><td>${esc(x.channel)}</td><td>${esc(x.name)}</td><td class="n">${x.qty}</td></tr>`).join("")}
     </table></div>` : `<div class="card muted">${p.shipped ? "Всё, что было на сегодня, отгружено ✅" : "На сегодня отгрузок нет"}</div>`}
+    ${(p.upcoming || []).map(u => {
+      const uLack = new Set((u.lack || []).map(x => x.key));
+      const uBody = u.lines.length ? `<table>
+        <tr><th>Площадка</th><th>Кровать</th><th class="n">Шт</th></tr>
+        ${u.lines.map(x => `<tr class="${uLack.has(x.key) ? "short" : ""}"><td>${esc(x.channel)}</td><td>${esc(x.name)}</td><td class="n">${x.qty}</td></tr>`).join("")}
+      </table>${u.lack.length ? `<div class="muted" style="color:var(--warn);margin-top:6px">⚠️ Не хватает: ${u.lack.map(x => `${esc(x.name)} — ${x.lack} шт.`).join(", ")}</div>` : `<div class="muted" style="margin-top:6px">✅ На складе в упаковке хватает</div>`}`
+      : `<div class="muted" style="text-align:center;padding:6px">Отгрузок пока нет</div>`;
+      return `<details class="card" style="margin-top:8px"><summary class="row"><span class="grow title">📦 ${esc(u.label)} · ${esc(u.date)}</span><span class="badge">${u.qty} шт. ▾</span></summary><div style="margin-top:8px">${uBody}</div></details>`;
+    }).join("")}
     ${podstolyaBlock(d.podstolya, "pack", "🪑 Подстолья (столы)")}
     ${status}
     ${ship}
